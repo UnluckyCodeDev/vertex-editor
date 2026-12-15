@@ -1,4 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { renderAndDownloadProject } from './export/exporter';
+import type { ExportProgress } from './export/exporter';
+import { clearExportHistory, loadExportHistory } from './export/exportHistory';
+import type { ExportHistoryEntry } from './export/exportHistory';
 import {
   createDefaultProject,
   deleteProject,
@@ -20,6 +24,14 @@ export function App() {
   const [projects, setProjects] = useState<VideoProject[]>([]);
   const [activeProject, setActiveProject] = useState<VideoProject | null>(null);
   const [resumeCandidate, setResumeCandidate] = useState<VideoProject | null>(null);
+  const [exportHistory, setExportHistory] = useState<ExportHistoryEntry[]>(() =>
+    loadExportHistory()
+  );
+
+  const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     (async () => {
@@ -85,17 +97,45 @@ export function App() {
 
   if (screen === 'export' && activeProject) {
     const prefs = activeProject.exportPreferences;
+
+    const handleStartExport = async () => {
+      setExportError(null);
+      setIsExporting(true);
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      try {
+        await renderAndDownloadProject(
+          activeProject,
+          (prog) => setExportProgress(prog),
+          controller.signal
+        );
+        setExportHistory(loadExportHistory());
+      } catch (err) {
+        if ((err as Error).name !== 'AbortError') {
+          setExportError(err instanceof Error ? err.message : 'Export failed.');
+        } else {
+          setExportProgress(null);
+        }
+      } finally {
+        setIsExporting(false);
+        abortControllerRef.current = null;
+      }
+    };
+
     return (
       <div className="export-page">
         <div className="export-card">
           <h2>Export Settings — {activeProject.name}</h2>
+
           <label>
             Resolution Preset
             <select
+              disabled={isExporting}
               value={`${prefs.width}x${prefs.height}`}
               onChange={(e) => {
                 const [w, h] = e.target.value.split('x').map(Number);
-                handleUpdateProject({
+                void handleUpdateProject({
                   ...activeProject,
                   exportPreferences: { ...prefs, width: w, height: h },
                 });
@@ -110,9 +150,10 @@ export function App() {
           <label>
             AI Enhanced Upscale
             <select
+              disabled={isExporting}
               value={prefs.upscalePreset}
               onChange={(e) =>
-                handleUpdateProject({
+                void handleUpdateProject({
                   ...activeProject,
                   exportPreferences: {
                     ...prefs,
@@ -122,18 +163,19 @@ export function App() {
               }
             >
               <option value="none">None (Native Resolution)</option>
-              <option value="1920x1440">1920 × 1440 (Enhanced)</option>
-              <option value="2k">2560 × 1440 (2K QHD)</option>
-              <option value="4k">3840 × 2160 (4K UHD)</option>
+              <option value="1920x1440">1920 × 1440 (Enhanced Upscale)</option>
+              <option value="2k">2560 × 1440 (2K QHD Upscale)</option>
+              <option value="4k">3840 × 2160 (4K UHD Upscale)</option>
             </select>
           </label>
 
           <label>
             Frame Rate (FPS)
             <select
+              disabled={isExporting}
               value={prefs.fps}
               onChange={(e) =>
-                handleUpdateProject({
+                void handleUpdateProject({
                   ...activeProject,
                   exportPreferences: { ...prefs, fps: Number(e.target.value) },
                 })
@@ -145,16 +187,44 @@ export function App() {
             </select>
           </label>
 
+          {exportProgress && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
+              <small>{exportProgress.message} ({exportProgress.percent}%)</small>
+              <progress value={exportProgress.percent} max={100} style={{ width: '100%' }} />
+            </div>
+          )}
+
+          {exportError && (
+            <p style={{ color: '#ff8a8a', margin: 0, fontSize: '0.88rem' }}>
+              {exportError}
+            </p>
+          )}
+
           <div className="card-actions">
-            <button className="btn-ghost" onClick={() => setScreen('editor')}>
+            <button
+              className="btn-ghost"
+              disabled={isExporting}
+              onClick={() => {
+                setExportProgress(null);
+                setExportError(null);
+                setScreen('editor');
+              }}
+            >
               Back to Editor
             </button>
-            <button
-              className="btn-primary"
-              onClick={() => alert('Render engine connects here in Phase 3!')}
-            >
-              Start Export
-            </button>
+
+            {isExporting ? (
+              <button
+                className="btn-danger"
+                onClick={() => abortControllerRef.current?.abort()}
+              >
+                Cancel Export
+              </button>
+            ) : (
+              <button className="btn-primary" onClick={() => void handleStartExport()}>
+                Start Export
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -162,15 +232,62 @@ export function App() {
   }
 
   return (
-    <Dashboard
-      projects={projects}
-      resumeProject={resumeCandidate}
-      onDismissResume={() => setResumeCandidate(null)}
-      onCreateProject={handleCreateProject}
-      onOpenProject={handleOpenProject}
-      onDeleteProject={handleDeleteProject}
-      onImportProjectFile={handleImportProjectFile}
-    />
+    <>
+      <Dashboard
+        projects={projects}
+        resumeProject={resumeCandidate}
+        onDismissResume={() => setResumeCandidate(null)}
+        onCreateProject={handleCreateProject}
+        onOpenProject={handleOpenProject}
+        onDeleteProject={handleDeleteProject}
+        onImportProjectFile={handleImportProjectFile}
+      />
+
+      {exportHistory.length > 0 && (
+        <section style={{ maxWidth: '960px', margin: '0 auto 2.5rem', padding: '0 1.5rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+            <h3 style={{ margin: 0 }}>Recent Exports</h3>
+            <button
+              type="button"
+              className="btn-ghost btn-sm"
+              onClick={() => {
+                clearExportHistory();
+                setExportHistory([]);
+              }}
+            >
+              Clear Log
+            </button>
+          </div>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+            {exportHistory.map((item) => (
+              <div
+                key={item.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  background: '#1c2229',
+                  border: '1px solid #2d3742',
+                  borderRadius: '6px',
+                  padding: '0.65rem 0.9rem',
+                  fontSize: '0.85rem',
+                }}
+              >
+                <div>
+                  <strong>{item.fileName}</strong>{' '}
+                  <span style={{ color: '#8f9ba8' }}>({item.projectName})</span>
+                </div>
+                <div style={{ color: '#8f9ba8' }}>
+                  {item.resolution} · {item.fps} FPS
+                  {item.upscalePreset !== 'none' ? ` · Upscale: ${item.upscalePreset}` : ''} ·{' '}
+                  {new Date(item.exportedAt).toLocaleString()}
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </>
   );
 }
 

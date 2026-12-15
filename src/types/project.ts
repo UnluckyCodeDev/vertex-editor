@@ -1,3 +1,7 @@
+import type { TextOverlayStyle } from '../effects/textOverlay';
+import type { ClipTransitionConfig } from '../effects/transitions';
+import type { ClipEnvelopes } from '../timeline/envelopeUtils';
+
 export const PROJECT_SCHEMA_VERSION = 1;
 
 export type MediaType = 'video' | 'audio' | 'image';
@@ -13,17 +17,6 @@ export interface MediaAsset {
   height?: number;
   opfsPath: string;
   addedAt: number;
-}
-
-export interface TimelineClip {
-  id: string;
-  assetId: string;
-  trackId: string;
-  startSec: number;
-  durationSec: number;
-  inPointSec: number;
-  opacity: number; // 0 to 1
-  volume: number;  // 0 to 2
 }
 
 export interface TimelineTrack {
@@ -53,4 +46,30 @@ export interface VideoProject {
   tracks: TimelineTrack[];
   clips: TimelineClip[];
   exportPreferences: ExportPreferences;
+}
+
+export interface TimelineClip {
+  id: string;
+  assetId: string;
+  trackId: string;
+  startSec: number;
+  durationSec: number;
+  inPointSec: number;
+  opacity: number; // 0 to 1
+  volume: number;  // 0 to 2
+  label?: string;
+  overlayStyle?: TextOverlayStyle;
+  transition?: ClipTransitionConfig;
+  transform?: ClipTransform;
+}
+
+export interface ClipTransform {
+  x: number;     // 0 to 1 (0.5 = horizontal center)
+  y: number;     // 0 to 1 (0.5 = vertical center)
+  scale: number; // 1 = native size scaled cleanly to stage
+}
+
+export interface TimelineClip {
+  // ...existing fields...
+  envelopes?: ClipEnvelopes;
 }
