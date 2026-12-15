@@ -1,0 +1,379 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: Inter, system-ui, -apple-system, sans-serif;
+  background: #181d23;
+  color: #eef2f6;
+}
+
+button, input, select {
+  font: inherit;
+}
+
+.btn-primary {
+  background: #1793a8;
+  color: #fff;
+  border: none;
+  padding: 0.55rem 0.95rem;
+  border-radius: 6px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.btn-secondary {
+  background: #27303a;
+  color: #eef2f6;
+  border: 1px solid #384452;
+  padding: 0.55rem 0.95rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.btn-ghost {
+  background: transparent;
+  color: #b7c2ce;
+  border: 1px solid #343f4c;
+  padding: 0.5rem 0.85rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.btn-danger {
+  background: #7f2929;
+  color: #fff;
+  border: none;
+  padding: 0.5rem 0.85rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.btn-sm {
+  padding: 0.35rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+/* Dashboard */
+.dashboard-layout {
+  display: grid;
+  grid-template-columns: 260px 1fr;
+  min-height: 100vh;
+}
+
+.sidebar {
+  background: #1f262e;
+  border-right: 1px solid #2d3742;
+  padding: 1.25rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+}
+
+.brand {
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: #36c5dc;
+  margin-bottom: 0.5rem;
+}
+
+.create-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.create-box input {
+  background: #15191e;
+  border: 1px solid #343f4c;
+  color: #fff;
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+}
+
+.nav-links {
+  margin-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.nav-item {
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+}
+
+.nav-item.active {
+  background: #273442;
+  color: #36c5dc;
+  font-weight: 600;
+}
+
+.nav-item.disabled {
+  color: #6b7785;
+}
+
+.dashboard-main {
+  padding: 2rem;
+}
+
+.resume-banner {
+  background: #21323d;
+  border: 1px solid #1793a8;
+  border-radius: 8px;
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.75rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.resume-banner p {
+  margin: 0.25rem 0 0;
+  color: #b7c2ce;
+}
+
+.banner-actions {
+  display: flex;
+  gap: 0.65rem;
+}
+
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+
+.project-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 1.25rem;
+}
+
+.project-card {
+  background: #212830;
+  border: 1px solid #2e3844;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.project-thumb {
+  height: 120px;
+  background: #12161b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: #7d8b99;
+}
+
+.project-meta {
+  padding: 1rem;
+}
+
+.project-meta h3 {
+  margin: 0 0 0.35rem;
+  font-size: 1rem;
+}
+
+.project-meta p {
+  margin: 0 0 0.85rem;
+  font-size: 0.82rem;
+  color: #8f9ba8;
+}
+
+.card-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+
+/* Editor Shell */
+.editor-layout {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.editor-topbar {
+  height: 54px;
+  background: #1f262e;
+  border-bottom: 1px solid #2d3742;
+  padding: 0 1rem;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.topbar-left, .topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.project-title-input {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #fff;
+  font-weight: 600;
+  padding: 0.3rem 0.5rem;
+  border-radius: 4px;
+}
+
+.project-title-input:focus {
+  border-color: #1793a8;
+  background: #15191e;
+  outline: none;
+}
+
+.save-badge {
+  font-size: 0.8rem;
+  color: #8f9ba8;
+}
+
+.editor-workspace {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 340px 1fr;
+  min-height: 0;
+}
+
+.project-bin {
+  background: #1c2229;
+  border-right: 1px solid #2d3742;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  overflow-y: auto;
+}
+
+.bin-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.asset-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.asset-item {
+  background: #252d36;
+  padding: 0.6rem 0.75rem;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.asset-badge {
+  background: #1793a8;
+  font-size: 0.7rem;
+  font-weight: 700;
+  padding: 0.2rem 0.4rem;
+  border-radius: 4px;
+}
+
+.asset-name {
+  font-size: 0.88rem;
+  word-break: break-all;
+}
+
+.preview-stage {
+  background: #12161b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+}
+
+.preview-canvas-placeholder {
+  width: 100%;
+  max-width: 760px;
+  aspect-ratio: 16 / 9;
+  background: #000;
+  border: 1px solid #2d3742;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #6b7785;
+}
+
+.timeline-dock {
+  height: 210px;
+  background: #1a2027;
+  border-top: 1px solid #2d3742;
+  padding: 0.75rem 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.timeline-track-row {
+  display: grid;
+  grid-template-columns: 150px 1fr;
+  height: 52px;
+  background: #222932;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.track-label {
+  background: #27303a;
+  padding: 0 0.75rem;
+  display: flex;
+  align-items: center;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+.track-lane {
+  padding: 0 1rem;
+  display: flex;
+  align-items: center;
+  color: #6b7785;
+  font-size: 0.85rem;
+}
+
+/* Export Settings Page */
+.export-page {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem;
+}
+
+.export-card {
+  width: 100%;
+  max-width: 480px;
+  background: #212830;
+  border: 1px solid #2e3844;
+  border-radius: 10px;
+  padding: 1.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 1.1rem;
+}
+
+.export-card label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  font-size: 0.9rem;
+  color: #cfd8e3;
+}
+
+.export-card select {
+  background: #15191e;
+  border: 1px solid #343f4c;
+  color: #fff;
+  padding: 0.55rem 0.75rem;
+  border-radius: 6px;
+}
