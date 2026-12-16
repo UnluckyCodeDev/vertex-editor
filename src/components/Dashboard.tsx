@@ -47,7 +47,7 @@ export const Dashboard: React.FC<DashboardProps> = ({
     return (
         <div className="dashboard-layout">
             <aside className="sidebar">
-                <div className="brand">StudioCut</div>
+                <div className="brand">VERTEX</div>
                 <form onSubmit={handleCreate} className="create-box">
                     <input
                         type="text"

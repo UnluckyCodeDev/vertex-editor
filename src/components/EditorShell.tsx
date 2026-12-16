@@ -2,7 +2,18 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { MediaAsset, MediaType, TimelineClip, VideoProject } from '../types/project';
 import { loadMediaFile, saveMediaFile } from '../storage/opfs';
 import { exportRawProjectBundle } from '../storage/bundle';
-import { createNextTrack, DEFAULT_CLIP_TRANSFORM, DEFAULT_PIXELS_PER_SEC, getAspectRatioDimensions, getClipStageRect, getTrackIdAtClientY, moveClipOnTimeline, pxToSec, secToPx, getTimecodeLabelStepSec, formatRulerTickLabel } from '../timeline/timelineUtils';
+import {
+    createNextTrack,
+    DEFAULT_CLIP_TRANSFORM,
+    DEFAULT_PIXELS_PER_SEC,
+    getAspectRatioDimensions,
+    getClipStageRect,
+    getTrackIdAtClientY,
+    pxToSec,
+    secToPx,
+    getTimecodeLabelStepSec,
+    formatRulerTimecode,
+} from '../timeline/timelineUtils';
 import { DEFAULT_TEXT_OVERLAY_STYLE, drawTextOverlayOnCanvas } from '../effects/textOverlay';
 import type { OverlayPosition } from '../effects/textOverlay';
 import { computeEffectiveClipOpacity, DEFAULT_TRANSITION_CONFIG } from '../effects/transitions';
@@ -24,6 +35,7 @@ interface HistorySnapshot {
 }
 
 const TRACK_HEADER_WIDTH = 180;
+const SNAP_STEP = 0.25;
 
 function detectMediaType(mime: string): MediaType {
     if (mime.startsWith('video/')) return 'video';
@@ -46,6 +58,49 @@ function formatBadgeDuration(sec?: number): string {
     return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
 }
 
+function buildWaveformPath(peaks: number[], samples = 140): string {
+    if (!peaks.length) return '';
+    const vals: number[] = [];
+    for (let i = 0; i < samples; i++) {
+        const pos = (i / Math.max(1, samples - 1)) * (peaks.length - 1);
+        const lo = Math.floor(pos);
+        const hi = Math.min(peaks.length - 1, Math.ceil(pos));
+        const frac = pos - lo;
+        const amp = peaks[lo] * (1 - frac) + peaks[hi] * frac;
+        vals.push(Math.max(0.04, Math.min(1, amp)));
+    }
+
+    const top = vals
+        .map((v, i) => `${((i / (samples - 1)) * 100).toFixed(2)},${(50 - v * 44).toFixed(2)}`)
+        .join(' ');
+
+    const bottom = vals
+        .slice()
+        .reverse()
+        .map((v, revIdx) => {
+            const i = samples - 1 - revIdx;
+            return `${((i / (samples - 1)) * 100).toFixed(2)},${(50 + v * 44).toFixed(2)}`;
+        })
+        .join(' ');
+
+    return `M ${top} L ${bottom} Z`;
+}
+
+/** One-shot async duration probe for a media URL (video or audio). */
+function probeMediaDuration(url: string, type: MediaType): Promise<number> {
+    return new Promise<number>((resolve) => {
+        if (type === 'image') {
+            resolve(0);
+            return;
+        }
+        const el = document.createElement(type === 'video' ? 'video' : 'audio');
+        el.preload = 'metadata';
+        el.src = url;
+        el.onloadedmetadata = () => resolve(el.duration || 0);
+        el.onerror = () => resolve(0);
+    });
+}
+
 export const EditorShell: React.FC<EditorShellProps> = ({
     project,
     onUpdateProject,
@@ -62,6 +117,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const [showAudioSound, setShowAudioSound] = useState(true);
     const [showAudioLevel, setShowAudioLevel] = useState(false);
     const [showOpacityLevel, setShowOpacityLevel] = useState(false);
+
+    // Track sizes (S/M/L) and open 3-dot menus, keyed by trackId
+    const [trackSize, setTrackSize] = useState<Record<string, 'small' | 'medium' | 'large'>>({});
+    const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
+    const [trackMenuPos, setTrackMenuPos] = useState({ x: 0, y: 0 });
+    const [editingTrackNameId, setEditingTrackNameId] = useState<string | null>(null);
     const [waveformMap, setWaveformMap] = useState<Record<string, number[]>>({});
     const [filmstripMap, setFilmstripMap] = useState<Record<string, string[]>>({});
 
@@ -89,11 +150,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const [isScrubbingPlayhead, setIsScrubbingPlayhead] = useState(false);
     const rulerRef = useRef<HTMLDivElement | null>(null);
     const tracksScrollRef = useRef<HTMLDivElement | null>(null);
+    const headerScrollRef = useRef<HTMLDivElement | null>(null);
     const trackRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
     // Timeline clip drag state
     const [draggingClipId, setDraggingClipId] = useState<string | null>(null);
     const [pixelsPerSec, setPixelsPerSec] = useState<number>(DEFAULT_PIXELS_PER_SEC);
+    const pixelsPerSecRef = useRef(pixelsPerSec);
+    pixelsPerSecRef.current = pixelsPerSec;
     const [binWidthPx, setBinWidthPx] = useState(380);
     const [timelineHeightPx, setTimelineHeightPx] = useState(() =>
         Math.max(210, Math.round(window.innerHeight * 0.44))
@@ -108,6 +172,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         startValue: number;
     } | null>(null);
 
+    const openTrackMenuAt = (trackId: string, clientX: number, clientY: number) => {
+        const menuW = 210;
+        const menuH = 380;
+        setTrackMenuPos({
+            x: Math.max(8, Math.min(clientX, window.innerWidth - menuW - 8)),
+            y: Math.max(8, Math.min(clientY, window.innerHeight - menuH - 8)),
+        });
+        setOpenTrackMenuId(trackId);
+    };
+
     useEffect(() => {
         if (!resizingPanel) return;
 
@@ -119,7 +193,6 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 const deltaX = e.clientX - origin.startX;
                 setBinWidthPx(Math.min(640, Math.max(260, origin.startValue + deltaX)));
             } else if (origin.panel === 'timeline') {
-                // Dragging up (-deltaY) makes timeline taller; dragging down (+deltaY) makes it shorter
                 const deltaY = e.clientY - origin.startY;
                 const maxH = Math.max(200, Math.round(window.innerHeight * 0.72));
                 setTimelineHeightPx(
@@ -140,12 +213,36 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             window.removeEventListener('mouseup', onMouseUp);
         };
     }, [resizingPanel]);
+
     const clipDragOriginRef = useRef<{
         clipId: string;
         trackId: string;
         initialClientX: number;
         initialStartSec: number;
     } | null>(null);
+
+    // --- Task 7: trim drag state ---
+    const [trimDrag, setTrimDrag] = useState<{
+        clipId: string;
+        side: 'left' | 'right';
+        startClientX: number;
+        initialStartSec: number;
+        initialDurationSec: number;
+        initialInPointSec: number;
+        assetDurationSec: number | null;
+    } | null>(null);
+
+    // --- Task 8: bin drag state ---
+    const [binDrag, setBinDrag] = useState<{
+        assetId: string;
+        startClientX: number;
+        startClientY: number;
+    } | null>(null);
+    const [binDragPreview, setBinDragPreview] = useState<{ x: number; y: number } | null>(null);
+
+    // --- Task 5: scrub throttle ---
+    const [renderTick, setRenderTick] = useState(0);
+    const lastRenderedTickRef = useRef(-1);
 
     // Preview canvas gizmo drag state
     const [gizmoDrag, setGizmoDrag] = useState<{
@@ -176,7 +273,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         setTitle(project.name);
     }, [project.id, project.name]);
 
+    // ============================================================
     // Hydrate OPFS media into Object URLs & extract thumbnails/durations
+    // (Task 6: more filmstrip frames — up to 40 sampled across up to 60s)
+    // ============================================================
     useEffect(() => {
         let cancelled = false;
         const createdUrls: string[] = [];
@@ -210,23 +310,31 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                             probe.onloadedmetadata = () => {
                                 const dur = probe.duration || 0;
                                 nextDurations[asset.id] = dur;
-                                const count = 6;
+
+                                // Task 6: up to 40 frames sampled uniformly across min(dur, 60s)
+                                const sampleSpan = Math.min(dur, 60);
+                                const count = Math.min(40, Math.max(1, Math.ceil(sampleSpan)));
                                 for (let i = 0; i < count; i++) {
-                                    sampleTimes.push(Number(((dur * i) / count + 0.1).toFixed(2)));
+                                    const t = count === 1 ? 0 : (sampleSpan * i) / count;
+                                    sampleTimes.push(Number(t.toFixed(2)));
                                 }
-                                probe.currentTime = Math.min(0.5, Math.max(0, dur * 0.1));
+                                if (sampleTimes.length > 0) {
+                                    probe.currentTime = sampleTimes[0];
+                                } else {
+                                    resolve();
+                                }
                             };
 
                             let idx = 0;
                             probe.onseeked = () => {
                                 try {
                                     const c = document.createElement('canvas');
-                                    c.width = 120;
-                                    c.height = 68;
+                                    c.width = 96;
+                                    c.height = 54;
                                     const g = c.getContext('2d');
                                     if (g) {
                                         g.drawImage(probe, 0, 0, c.width, c.height);
-                                        const dataUrl = c.toDataURL('image/jpeg', 0.65);
+                                        const dataUrl = c.toDataURL('image/jpeg', 0.55);
                                         if (idx === 0) nextThumbs[asset.id] = dataUrl;
                                         frames.push(dataUrl);
                                     }
@@ -292,7 +400,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         [liveClips, selectedClipId]
     );
 
-    // Push a single undo snapshot when a discrete or completed gesture finishes
+    // ============================================================
+    // Undo / Redo
+    // ============================================================
     const recordSnapshotAndSave = useCallback(
         async (beforeClips: TimelineClip[], afterClips: TimelineClip[]) => {
             const changed = JSON.stringify(beforeClips) !== JSON.stringify(afterClips);
@@ -355,7 +465,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         setStatus('Saved locally');
     }, [redoStack, onUpdateProject]);
 
-    // Keyboard shortcuts: Space, Delete/Backspace, Ctrl/Cmd+Z, Ctrl/Cmd+Y
+    // Keyboard shortcuts
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             const target = e.target as HTMLElement | null;
@@ -385,6 +495,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
                 e.preventDefault();
                 void handleRedo();
+            } else if (e.key === 'Escape') {
+                setSelectedClipId(null);
+                setOpenTrackMenuId(null);
             }
         };
 
@@ -392,21 +505,23 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         return () => window.removeEventListener('keydown', onKeyDown);
     }, [selectedClipId, commitClips, handleUndo, handleRedo]);
 
-    // Smooth playhead scrubbing via window mousemove / mouseup
+    // ============================================================
+    // Playhead scrubbing
+    // ============================================================
     const updatePlayheadFromClientX = useCallback(
         (clientX: number) => {
-            const rulerEl = rulerRef.current;
-            const rect = rulerEl?.getBoundingClientRect();
-            const scrollLeft = tracksScrollRef.current?.scrollLeft ?? 0;
-            const baseLeft = rect ? rect.left + TRACK_HEADER_WIDTH : TRACK_HEADER_WIDTH;
+            const scrollerEl = tracksScrollRef.current;
+            const rect = scrollerEl?.getBoundingClientRect();
+            const scrollLeft = scrollerEl?.scrollLeft ?? 0;
+            const baseLeft = rect ? rect.left : TRACK_HEADER_WIDTH;
             const rawPx = clientX - baseLeft + scrollLeft;
             const nextSec = Math.min(
                 totalDuration,
-                Math.max(0, pxToSec(rawPx, pixelsPerSec))
+                Math.max(0, pxToSec(rawPx, pixelsPerSecRef.current))
             );
             setPlayheadSec(Number(nextSec.toFixed(3)));
         },
-        [totalDuration, pixelsPerSec]
+        [totalDuration]
     );
 
     useEffect(() => {
@@ -428,7 +543,21 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         };
     }, [isScrubbingPlayhead, updatePlayheadFromClientX]);
 
-    // Smooth clip dragging (horizontal snap + vertical track switch)
+    // Task 5: 90ms throttle tick while scrubbing
+    useEffect(() => {
+        if (!isScrubbingPlayhead) return;
+        // Force one immediate render at scrub start
+        setRenderTick((t) => t + 1);
+        const interval = setInterval(() => {
+            setRenderTick((t) => t + 1);
+        }, 90);
+        return () => clearInterval(interval);
+    }, [isScrubbingPlayhead]);
+
+    // ============================================================
+    // Task 2: Clip drag — 1:1 follow, snapped to 0.25s, clamped only >= 0
+    // (Bypasses moveClipOnTimeline to avoid the observed left-drag clamp.)
+    // ============================================================
     useEffect(() => {
         if (!draggingClipId) return;
 
@@ -437,7 +566,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             if (!origin) return;
 
             const deltaPx = e.clientX - origin.initialClientX;
-            const nextStart = origin.initialStartSec + pxToSec(deltaPx, pixelsPerSec);
+            const deltaSec = pxToSec(deltaPx, pixelsPerSecRef.current);
+            const rawStart = origin.initialStartSec + deltaSec;
+            const snappedStart = Math.max(0, Math.round(rawStart / SNAP_STEP) * SNAP_STEP);
 
             const rowBounds = projectRef.current.tracks
                 .map((t) => {
@@ -455,12 +586,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 origin.trackId
             );
 
-            const updated = moveClipOnTimeline(
-                liveClipsRef.current,
-                origin.clipId,
-                nextStart,
-                targetTrackId,
-                0.25
+            const updated = liveClipsRef.current.map((c) =>
+                c.id === origin.clipId
+                    ? { ...c, startSec: snappedStart, trackId: targetTrackId }
+                    : c
             );
             liveClipsRef.current = updated;
             setLiveClips(updated);
@@ -486,7 +615,112 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         };
     }, [draggingClipId, recordSnapshotAndSave]);
 
-    // Preview canvas gizmo drag & resize (commits undo snapshot on mouseup)
+    // ============================================================
+    // Task 7: Trim drag effect
+    // ============================================================
+    useEffect(() => {
+        if (!trimDrag) return;
+
+        const onMouseMove = (e: MouseEvent) => {
+            const deltaPx = e.clientX - trimDrag.startClientX;
+            const deltaSec = pxToSec(deltaPx, pixelsPerSecRef.current);
+
+            const nextClips = liveClipsRef.current.map((c) => {
+                if (c.id !== trimDrag.clipId) return c;
+                const asset = projectRef.current.assets.find((a) => a.id === c.assetId);
+                const isImage = asset?.type === 'image';
+
+                if (trimDrag.side === 'left') {
+                    let appliedDelta = deltaSec;
+
+                    // Can't move start below 0
+                    if (trimDrag.initialStartSec + appliedDelta < 0) {
+                        appliedDelta = -trimDrag.initialStartSec;
+                    }
+                    // Can't reveal inPoint below 0
+                    if (trimDrag.initialInPointSec + appliedDelta < 0) {
+                        appliedDelta = -trimDrag.initialInPointSec;
+                    }
+                    // Duration must stay >= 0.25
+                    if (trimDrag.initialDurationSec - appliedDelta < 0.25) {
+                        appliedDelta = trimDrag.initialDurationSec - 0.25;
+                    }
+
+                    const nextStart = trimDrag.initialStartSec + appliedDelta;
+                    const nextDuration = trimDrag.initialDurationSec - appliedDelta;
+                    const nextInPoint = trimDrag.initialInPointSec + appliedDelta;
+
+                    return {
+                        ...c,
+                        startSec: Number(nextStart.toFixed(3)),
+                        durationSec: Number(nextDuration.toFixed(3)),
+                        inPointSec: Number(nextInPoint.toFixed(3)),
+                    };
+                } else {
+                    // Right edge
+                    let appliedDelta = deltaSec;
+
+                    if (trimDrag.initialDurationSec + appliedDelta < 0.25) {
+                        appliedDelta = 0.25 - trimDrag.initialDurationSec;
+                    }
+
+                    if (!isImage && trimDrag.assetDurationSec !== null) {
+                        const maxDur = trimDrag.assetDurationSec - trimDrag.initialInPointSec;
+                        if (trimDrag.initialDurationSec + appliedDelta > maxDur) {
+                            appliedDelta = maxDur - trimDrag.initialDurationSec;
+                        }
+                    }
+
+                    const nextDuration = trimDrag.initialDurationSec + appliedDelta;
+                    return {
+                        ...c,
+                        durationSec: Number(Math.max(0.25, nextDuration).toFixed(3)),
+                    };
+                }
+            });
+
+            liveClipsRef.current = nextClips;
+            setLiveClips(nextClips);
+        };
+
+        const onMouseUp = () => {
+            const beforeClips = gestureStartClipsRef.current;
+            const afterClips = liveClipsRef.current;
+            gestureStartClipsRef.current = null;
+            setTrimDrag(null);
+
+            if (beforeClips) {
+                void recordSnapshotAndSave(beforeClips, afterClips);
+            }
+        };
+
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+        return () => {
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+        };
+    }, [trimDrag, recordSnapshotAndSave]);
+
+    const startTrim = (side: 'left' | 'right', clip: TimelineClip, clientX: number) => {
+        gestureStartClipsRef.current = liveClipsRef.current;
+        const asset = projectRef.current.assets.find((a) => a.id === clip.assetId);
+        const assetDur =
+            asset && asset.type !== 'image' ? mediaDurations[clip.assetId] ?? null : null;
+        setTrimDrag({
+            clipId: clip.id,
+            side,
+            startClientX: clientX,
+            initialStartSec: clip.startSec,
+            initialDurationSec: clip.durationSec,
+            initialInPointSec: clip.inPointSec,
+            assetDurationSec: assetDur,
+        });
+    };
+
+    // ============================================================
+    // Preview canvas gizmo drag & resize
+    // ============================================================
     useEffect(() => {
         if (!gizmoDrag) return;
 
@@ -562,10 +796,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         };
     }, [gizmoDrag, canvasDims, recordSnapshotAndSave]);
 
+    // ============================================================
+    // Envelope drag (unchanged from Step 3A)
+    // ============================================================
     const [envelopeDrag, setEnvelopeDrag] = useState<{
         clipId: string;
         mode: 'audio' | 'opacity';
-        pointId: string | null; // null when dragging a segment between two points
+        pointId: string | null;
         startClientY: number;
         initialPoints: Array<{ id: string; timeRatio: number; value: number }>;
         maxValue: number;
@@ -576,7 +813,6 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
         const onMouseMove = (e: MouseEvent) => {
             const deltaY = e.clientY - envelopeDrag.startClientY;
-            // Moving up (-deltaY) increases value; moving down (+deltaY) decreases value
             const deltaVal = (-deltaY / 44) * envelopeDrag.maxValue;
 
             const nextClips = liveClipsRef.current.map((c) => {
@@ -624,7 +860,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         };
     }, [envelopeDrag, recordSnapshotAndSave]);
 
+    // ============================================================
     // Playback timer loop
+    // ============================================================
     useEffect(() => {
         if (!isPlaying) return;
         let lastTime = performance.now();
@@ -648,7 +886,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         return () => cancelAnimationFrame(rafId);
     }, [isPlaying, totalDuration]);
 
-    // Compute screen-space overlay box for active gizmo handles on selectedClip
+    // ============================================================
+    // Gizmo screen rect
+    // ============================================================
     const selectedGizmoScreenRect = useMemo(() => {
         if (!selectedClip || !canvasRef.current || !stageBoxRef.current) return null;
         const activeAtPlayhead =
@@ -699,8 +939,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         };
     }, [selectedClip, playheadSec, project.assets, canvasDims, liveClips]);
 
-    // Render active clips (or clicked bin item preview) onto canvas & sync audio
+    // ============================================================
+    // Task 4 + 5: Canvas render & media playback drive effect
+    // ============================================================
     useEffect(() => {
+        // Task 5: scrub throttling — skip intermediate frames unless tick advanced
+        if (isScrubbingPlayhead && renderTick === lastRenderedTickRef.current) {
+            return;
+        }
+        lastRenderedTickRef.current = renderTick;
+
         const canvas = canvasRef.current;
         if (!canvas) return;
         const ctx = canvas.getContext('2d');
@@ -715,6 +963,74 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         const assetMap = new Map(project.assets.map((a) => [a.id, a]));
         const orderedTracks = [...project.tracks].reverse();
 
+        // Find first active (unmuted) clip per asset at the current playhead
+        const activeClipByAsset = new Map<string, TimelineClip>();
+        for (const clip of liveClips) {
+            if (playheadSec >= clip.startSec && playheadSec <= clip.startSec + clip.durationSec) {
+                const tr = trackMap.get(clip.trackId);
+                if (tr?.muted) continue;
+                if (!activeClipByAsset.has(clip.assetId)) {
+                    activeClipByAsset.set(clip.assetId, clip);
+                }
+            }
+        }
+
+        // Task 4: drive hidden video/audio elements so playback actually advances frames
+        for (const asset of project.assets) {
+            if (asset.type === 'video') {
+                const vid = videoElsRef.current[asset.id];
+                if (!vid) continue;
+                const clip = activeClipByAsset.get(asset.id);
+
+                if (isPlaying) {
+                    if (clip) {
+                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
+                        if (Math.abs(vid.currentTime - localTime) > 0.05) {
+                            vid.currentTime = localTime;
+                        }
+                        if (vid.paused) void vid.play().catch(() => { });
+                    } else if (!vid.paused) {
+                        vid.pause();
+                    }
+                } else {
+                    if (clip) {
+                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
+                        if (Math.abs(vid.currentTime - localTime) > 0.08) {
+                            vid.currentTime = localTime;
+                        }
+                    }
+                    if (!vid.paused) vid.pause();
+                }
+            } else if (asset.type === 'audio') {
+                const aud = audioElsRef.current[asset.id];
+                if (!aud) continue;
+                const clip = activeClipByAsset.get(asset.id);
+
+                if (isPlaying) {
+                    if (clip) {
+                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
+                        aud.volume = Math.min(1, Math.max(0, clip.volume));
+                        if (Math.abs(aud.currentTime - localTime) > 0.05) {
+                            aud.currentTime = localTime;
+                        }
+                        if (aud.paused) void aud.play().catch(() => { });
+                    } else if (!aud.paused) {
+                        aud.pause();
+                    }
+                } else {
+                    if (clip) {
+                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
+                        aud.volume = Math.min(1, Math.max(0, clip.volume));
+                        if (Math.abs(aud.currentTime - localTime) > 0.08) {
+                            aud.currentTime = localTime;
+                        }
+                    }
+                    if (!aud.paused) aud.pause();
+                }
+            }
+        }
+
+        // Draw timeline clips
         let renderedAnyTimelineClip = false;
 
         for (const track of orderedTracks) {
@@ -825,47 +1141,42 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 }
             }
         }
-
-        for (const asset of project.assets) {
-            if (asset.type !== 'audio') continue;
-            const aud = audioElsRef.current[asset.id];
-            if (!aud) continue;
-
-            const activeAudioClip = liveClips.find((c) => {
-                const tr = trackMap.get(c.trackId);
-                return (
-                    c.assetId === asset.id &&
-                    !tr?.muted &&
-                    playheadSec >= c.startSec &&
-                    playheadSec <= c.startSec + c.durationSec
-                );
-            });
-
-            if (activeAudioClip && isPlaying) {
-                aud.volume = Math.min(1, Math.max(0, activeAudioClip.volume));
-                if (
-                    Math.abs(
-                        aud.currentTime -
-                        (activeAudioClip.inPointSec + (playheadSec - activeAudioClip.startSec))
-                    ) > 0.15
-                ) {
-                    aud.currentTime =
-                        activeAudioClip.inPointSec + (playheadSec - activeAudioClip.startSec);
-                }
-                if (aud.paused) void aud.play().catch(() => { });
-            } else if (!aud.paused) {
-                aud.pause();
-            }
-        }
     }, [
+        renderTick,
         playheadSec,
         isPlaying,
+        isScrubbingPlayhead,
         liveClips,
         project.tracks,
         project.assets,
         previewAssetId,
         canvasDims,
     ]);
+
+    // ============================================================
+    // Task 3: Resolve clip duration with one-shot async probe fallback
+    // ============================================================
+    const resolveClipDuration = useCallback(
+        async (asset: MediaAsset): Promise<number> => {
+            if (asset.type === 'image') return 5;
+
+            const known = mediaDurations[asset.id];
+            if (known !== undefined && known > 0) {
+                return asset.type === 'audio' ? Math.min(30, known) : known;
+            }
+
+            const url = mediaUrls[asset.id];
+            if (!url) return 8;
+
+            const dur = await probeMediaDuration(url, asset.type);
+            if (dur > 0) {
+                setMediaDurations((prev) => ({ ...prev, [asset.id]: dur }));
+                return asset.type === 'audio' ? Math.min(30, dur) : dur;
+            }
+            return 8;
+        },
+        [mediaDurations, mediaUrls]
+    );
 
     const handleAddMedia = async (e: React.ChangeEvent<HTMLInputElement>) => {
         const files = Array.from(e.target.files || []);
@@ -899,6 +1210,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         e.target.value = '';
     };
 
+    // ============================================================
+    // Task 3: handlePlaceAssetOnTimeline uses async duration resolution
+    // ============================================================
     const handlePlaceAssetOnTimeline = async (asset: MediaAsset) => {
         const targetTrack =
             asset.type === 'audio'
@@ -906,6 +1220,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 : project.tracks.find((t) => t.kind === 'video') ?? project.tracks[0];
 
         if (!targetTrack) return;
+        if (targetTrack.locked) return;
 
         const existingOnTrack = liveClipsRef.current.filter(
             (c) => c.trackId === targetTrack.id
@@ -915,20 +1230,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             0
         );
 
-        const measuredDur = mediaDurations[asset.id];
-        const defaultDur =
-            asset.type === 'image'
-                ? 5
-                : measuredDur && measuredDur > 0
-                    ? Number(Math.min(30, measuredDur).toFixed(2))
-                    : 8;
+        const finalDur = await resolveClipDuration(asset);
 
         const newClip: TimelineClip = {
             id: crypto.randomUUID(),
             assetId: asset.id,
             trackId: targetTrack.id,
             startSec: Number(Math.max(playheadSec, endOfTrack).toFixed(2)),
-            durationSec: defaultDur,
+            durationSec: Number(finalDur.toFixed(3)),
             inPointSec: 0,
             opacity: 1,
             volume: 1,
@@ -940,6 +1249,114 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         setSelectedClipId(newClip.id);
     };
 
+    // ============================================================
+    // Task 8: handleDropAssetOnTrack (explicit track + startSec)
+    // ============================================================
+    const handleDropAssetOnTrack = useCallback(
+        async (asset: MediaAsset, trackId: string, startSec: number) => {
+            const track = projectRef.current.tracks.find((t) => t.id === trackId);
+            if (!track || track.locked) return;
+
+            const finalDur = await resolveClipDuration(asset);
+
+            const newClip: TimelineClip = {
+                id: crypto.randomUUID(),
+                assetId: asset.id,
+                trackId,
+                startSec: Number(Math.max(0, startSec).toFixed(3)),
+                durationSec: Number(finalDur.toFixed(3)),
+                inPointSec: 0,
+                opacity: 1,
+                volume: 1,
+                label: asset.name.replace(/\.[^.]+$/, ''),
+                transform: { ...DEFAULT_CLIP_TRANSFORM },
+            };
+
+            await commitClips([...liveClipsRef.current, newClip], true);
+            setSelectedClipId(newClip.id);
+        },
+        [resolveClipDuration, commitClips]
+    );
+
+    const handleDropAssetRef = useRef(handleDropAssetOnTrack);
+    handleDropAssetRef.current = handleDropAssetOnTrack;
+
+    // ============================================================
+    // Task 8: Bin custom drag effect
+    // ============================================================
+    useEffect(() => {
+        if (!binDrag) return;
+
+        let dragging = false;
+
+        const onMouseMove = (e: MouseEvent) => {
+            const dx = e.clientX - binDrag.startClientX;
+            const dy = e.clientY - binDrag.startClientY;
+            if (!dragging && (Math.abs(dx) > 4 || Math.abs(dy) > 4)) {
+                dragging = true;
+            }
+            if (dragging) {
+                setBinDragPreview({ x: e.clientX, y: e.clientY });
+            }
+        };
+
+        const onMouseUp = async (e: MouseEvent) => {
+            const wasDragging = dragging;
+            setBinDrag(null);
+            setBinDragPreview(null);
+
+            if (!wasDragging) return;
+
+            const lanesScroll = tracksScrollRef.current;
+            if (!lanesScroll) return;
+            const scrollRect = lanesScroll.getBoundingClientRect();
+
+            if (
+                e.clientX < scrollRect.left ||
+                e.clientX > scrollRect.right ||
+                e.clientY < scrollRect.top ||
+                e.clientY > scrollRect.bottom
+            ) {
+                return;
+            }
+
+            // Find target track from y position
+            let targetTrackId: string | null = null;
+            for (const track of projectRef.current.tracks) {
+                const el = trackRowRefs.current[track.id];
+                if (!el) continue;
+                const r = el.getBoundingClientRect();
+                if (e.clientY >= r.top && e.clientY <= r.bottom) {
+                    targetTrackId = track.id;
+                    break;
+                }
+            }
+            if (!targetTrackId) return;
+
+            const track = projectRef.current.tracks.find((t) => t.id === targetTrackId);
+            if (!track || track.locked) return;
+
+            const asset = projectRef.current.assets.find((a) => a.id === binDrag.assetId);
+            if (!asset) return;
+
+            const rawX = e.clientX - scrollRect.left + lanesScroll.scrollLeft;
+            const rawSec = pxToSec(rawX, pixelsPerSecRef.current);
+            const snappedSec = Math.max(0, Math.round(rawSec / SNAP_STEP) * SNAP_STEP);
+
+            await handleDropAssetRef.current(asset, targetTrackId, snappedSec);
+        };
+
+        window.addEventListener('mousemove', onMouseMove);
+        window.addEventListener('mouseup', onMouseUp);
+        return () => {
+            window.removeEventListener('mousemove', onMouseMove);
+            window.removeEventListener('mouseup', onMouseUp);
+        };
+    }, [binDrag]);
+
+    // ============================================================
+    // Clip operations
+    // ============================================================
     const handleSplitSelectedAtPlayhead = async () => {
         if (!selectedClip) return;
         const ownerTrack = project.tracks.find((t) => t.id === selectedClip.trackId);
@@ -1025,6 +1442,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         await recordSnapshotAndSave(beforeClips, afterClips);
     };
 
+    // Close the track menu if you click anywhere else
+    useEffect(() => {
+        if (!openTrackMenuId) return;
+        const onDown = () => setOpenTrackMenuId(null);
+        window.addEventListener('mousedown', onDown);
+        return () => window.removeEventListener('mousedown', onDown);
+    }, [openTrackMenuId]);
+
     const handleToggleTrackFlag = async (
         trackId: string,
         field: 'muted' | 'locked'
@@ -1038,6 +1463,40 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const handleAddTrack = async () => {
         const nextTracks = [...project.tracks, createNextTrack(project.tracks)];
         await onUpdateProject({ ...project, tracks: nextTracks });
+    };
+
+    const handleMoveTrack = async (trackId: string, direction: -1 | 1) => {
+        const tracks = project.tracks;
+        const idx = tracks.findIndex((t) => t.id === trackId);
+        if (idx < 0) return;
+        const target = idx + direction;
+        if (target < 0 || target >= tracks.length) return;
+        const next = [...tracks];
+        const [moved] = next.splice(idx, 1);
+        next.splice(target, 0, moved);
+        await onUpdateProject({ ...project, tracks: next });
+    };
+
+    const handleRenameTrack = async (trackId: string, name: string) => {
+        const trimmed = name.trim();
+        if (!trimmed) {
+            setEditingTrackNameId(null);
+            return;
+        }
+        const next = project.tracks.map((t) =>
+            t.id === trackId ? { ...t, name: trimmed } : t
+        );
+        await onUpdateProject({ ...project, tracks: next });
+        setEditingTrackNameId(null);
+    };
+
+    const handleDeleteTrack = async (trackId: string) => {
+        const nextTracks = project.tracks.filter((t) => t.id !== trackId);
+        const nextClips = liveClipsRef.current.filter((c) => c.trackId !== trackId);
+        await onUpdateProject({ ...project, tracks: nextTracks, clips: nextClips });
+        liveClipsRef.current = nextClips;
+        setLiveClips(nextClips);
+        setOpenTrackMenuId(null);
     };
 
     const startGizmoDrag = (e: React.MouseEvent, handle: GizmoHandle) => {
@@ -1059,11 +1518,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         });
     };
 
+    // ============================================================
+    // Render
+    // ============================================================
     return (
-        <div ref={editorLayoutRef}
+        <div
+            ref={editorLayoutRef}
             className="editor-layout"
-            style={{ gridTemplateRows: `50px 1fr 2px ${timelineHeightPx}px` }}>
-            {/* Hidden media elements used for canvas & audio sync */}
+            style={{ gridTemplateRows: `50px 1fr 2px ${timelineHeightPx}px` }}
+        >
+            {/* Hidden media elements */}
             <div style={{ display: 'none' }}>
                 {project.assets.map((asset) => {
                     const url = mediaUrls[asset.id];
@@ -1074,6 +1538,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                 key={asset.id}
                                 src={url}
                                 muted
+                                playsInline
                                 preload="auto"
                                 ref={(el) => {
                                     if (el) videoElsRef.current[asset.id] = el;
@@ -1105,6 +1570,28 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                     );
                 })}
             </div>
+
+            {/* Bin drag preview (Task 8) */}
+            {binDrag && binDragPreview && (() => {
+                const asset = project.assets.find((a) => a.id === binDrag.assetId);
+                const thumb = asset
+                    ? asset.type === 'image'
+                        ? mediaUrls[asset.id]
+                        : videoThumbs[asset.id]
+                    : undefined;
+                return (
+                    <div
+                        className="bin-drag-preview"
+                        style={{ left: binDragPreview.x + 12, top: binDragPreview.y + 12 }}
+                    >
+                        {thumb ? (
+                            <img src={thumb} alt="" draggable={false} />
+                        ) : (
+                            <div style={{ width: 80, height: 45, background: '#3a3f4a' }} />
+                        )}
+                    </div>
+                );
+            })()}
 
             <header className="editor-topbar">
                 <div className="topbar-left">
@@ -1168,8 +1655,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 </div>
             </header>
 
-            <div className="editor-workspace"
-                style={{ gridTemplateColumns: `${binWidthPx}px 2px 1fr` }}>
+            <div
+                className="editor-workspace"
+                style={{ gridTemplateColumns: `${binWidthPx}px 2px 1fr` }}
+            >
                 <aside className="project-bin">
                     <div className="bin-header">
                         <strong>Project Bin</strong>
@@ -1205,6 +1694,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                     <div
                                         key={a.id}
                                         className={`bin-tile ${isPreviewed ? 'active-preview' : ''}`}
+                                        draggable={false}
+                                        onDragStart={(e) => e.preventDefault()}
+                                        onMouseDown={(e) => {
+                                            if (e.button !== 0) return;
+                                            setBinDrag({
+                                                assetId: a.id,
+                                                startClientX: e.clientX,
+                                                startClientY: e.clientY,
+                                            });
+                                        }}
                                         onClick={() => {
                                             setIsPlaying(false);
                                             setPreviewAssetId(a.id);
@@ -1212,7 +1711,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                     >
                                         <div className="bin-tile-thumb">
                                             {thumbSrc ? (
-                                                <img src={thumbSrc} alt={a.name} />
+                                                <img src={thumbSrc} alt={a.name} draggable={false} />
                                             ) : (
                                                 <div className="bin-tile-placeholder">
                                                     {a.type.toUpperCase()}
@@ -1274,7 +1773,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                             playheadSec >= c.startSec &&
                                             playheadSec <= c.startSec + c.durationSec
                                     );
-                                    if (activeClip) setSelectedClipId(activeClip.id);
+                                    setSelectedClipId(activeClip ? activeClip.id : null);
                                 }}
                             />
 
@@ -1705,283 +2204,619 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                     </div>
                 </div>
 
-                <div className="timeline-tracks-scroll" ref={tracksScrollRef}>
-                    <div
-                        ref={rulerRef}
-                        className="timeline-ruler"
-                        style={{ width: `${secToPx(totalDuration, pixelsPerSec) + TRACK_HEADER_WIDTH}px` }}
-                        onMouseDown={(e) => {
-                            if (e.button !== 0) return;
-                            setIsPlaying(false);
-                            updatePlayheadFromClientX(e.clientX);
-                            setIsScrubbingPlayhead(true);
-                        }}
-                    >
-                        <div className="ruler-spacer" style={{ width: `${TRACK_HEADER_WIDTH}px` }} />
-                        <div className="ruler-ticks-area">
-                            {(() => {
-                                const majorStep = getTimecodeLabelStepSec(pixelsPerSec);
-                                const subStep = majorStep / 4;
-                                const ticks: React.ReactNode[] = [];
-                                const totalSteps = Math.floor((totalDuration + 1e-6) / subStep);
-                                for (let i = 0; i <= totalSteps; i++) {
-                                    const t = Number((i * subStep).toFixed(3));
-                                    const isMajor = i % 4 === 0;
-                                    ticks.push(
-                                        <div
-                                            key={i}
-                                            className={`ruler-tick ${isMajor ? 'major' : 'minor'}`}
-                                            style={{ left: `${secToPx(t, pixelsPerSec)}px` }}
-                                        >
-                                            {isMajor && <span>{formatRulerTickLabel(t)}</span>}
-                                        </div>
-                                    );
-                                }
-                                return ticks;
-                            })()}
-                        </div>
-                        <div
-                            className="playhead-line"
-                            style={{
-                                left: `${TRACK_HEADER_WIDTH + secToPx(playheadSec, pixelsPerSec)}px`,
-                            }}
-                        >
-                            <span className="playhead-knob" />
-                        </div>
-                    </div>
-
-                    {project.tracks.map((track) => {
-                        const trackClips = liveClips.filter((c) => c.trackId === track.id);
-                        return (
+                {(() => {
+                    const laneContentWidthPx = secToPx(totalDuration, pixelsPerSec);
+                    return (
+                        <div className="timeline-body">
                             <div
-                                key={track.id}
-                                ref={(el) => {
-                                    trackRowRefs.current[track.id] = el;
-                                }}
-                                className="timeline-track-row"
-                                style={{ width: `${secToPx(totalDuration, pixelsPerSec) + TRACK_HEADER_WIDTH}px` }}
+                                className="timeline-headers-col"
+                                style={{ width: `${TRACK_HEADER_WIDTH}px`, flex: `0 0 ${TRACK_HEADER_WIDTH}px` }}
                             >
-                                <div className="track-label" style={{ width: `${TRACK_HEADER_WIDTH}px` }}>
-                                    <span>{track.name}</span>
-                                    <div className="track-actions">
-                                        <button
-                                            type="button"
-                                            className={`btn-ghost btn-xs ${track.muted ? 'active-flag' : ''}`}
-                                            title="Mute Track"
-                                            onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
-                                        >
-                                            M
-                                        </button>
-                                        <button
-                                            type="button"
-                                            className={`btn-ghost btn-xs ${track.locked ? 'active-flag' : ''}`}
-                                            title="Lock Track"
-                                            onClick={() => void handleToggleTrackFlag(track.id, 'locked')}
-                                        >
-                                            L
-                                        </button>
-                                    </div>
-                                </div>
-
-                                <div className="track-lane">
-                                    {trackClips.map((clip) => {
-                                        const asset = project.assets.find((a) => a.id === clip.assetId);
-                                        const frames = asset?.type === 'video' ? filmstripMap[asset.id] ?? [] : [];
-                                        const peaks = showAudioSound && asset ? waveformMap[asset.id] ?? [] : [];
-
-                                        const activeEnvMode: 'audio' | 'opacity' | null = showAudioLevel
-                                            ? 'audio'
-                                            : showOpacityLevel
-                                                ? 'opacity'
-                                                : null;
-
-                                        const maxEnvValue = activeEnvMode === 'audio' ? 1.5 : 1;
-                                        const env = clip.envelopes ?? createDefaultEnvelopes(clip.volume, clip.opacity);
-                                        const points =
-                                            activeEnvMode === 'audio'
-                                                ? [...env.audioPoints].sort((a, b) => a.timeRatio - b.timeRatio)
-                                                : activeEnvMode === 'opacity'
-                                                    ? [...env.opacityPoints].sort((a, b) => a.timeRatio - b.timeRatio)
-                                                    : [];
-
-                                        const toSvgY = (val: number) => {
-                                            const ratio = Math.min(1, Math.max(0, val / maxEnvValue));
-                                            return 90 - ratio * 80; // keeps points inside [10..90] in 0..100 viewBox
-                                        };
-
-                                        const fromSvgClientY = (clientY: number, rect: DOMRect) => {
-                                            const normY = Math.min(1, Math.max(0, (clientY - rect.top) / Math.max(1, rect.height)));
-                                            const valueRatio = Math.min(1, Math.max(0, (0.9 - normY) / 0.8));
-                                            return Number((valueRatio * maxEnvValue).toFixed(2));
-                                        };
+                                <div className="ruler-corner" />
+                                <div
+                                    className="track-headers-scroll"
+                                    ref={headerScrollRef}
+                                    onWheel={(e) => {
+                                        if (tracksScrollRef.current) {
+                                            tracksScrollRef.current.scrollTop += e.deltaY;
+                                            tracksScrollRef.current.scrollLeft += e.deltaX;
+                                        }
+                                    }}
+                                >
+                                    {project.tracks.map((track, trackIndex) => {
+                                        const size = trackSize[track.id] ?? 'medium';
+                                        const isMenuOpen = openTrackMenuId === track.id;
+                                        const isEditingName = editingTrackNameId === track.id;
+                                        const rowH = size === 'small' ? '30px' : size === 'large' ? '96px' : '60px';
 
                                         return (
                                             <div
-                                                key={clip.id}
-                                                className={`timeline-clip ${clip.id === selectedClipId ? 'selected' : ''
-                                                    }`}
-                                                style={{
-                                                    left: `${secToPx(clip.startSec, pixelsPerSec)}px`,
-                                                    width: `${Math.max(36, secToPx(clip.durationSec, pixelsPerSec))}px`,
-                                                }}
-                                                onClick={() => setSelectedClipId(clip.id)}
-                                                onMouseDown={(e) => {
-                                                    if (track.locked || e.button !== 0 || activeEnvMode) return;
-                                                    e.stopPropagation();
-                                                    setSelectedClipId(clip.id);
-                                                    gestureStartClipsRef.current = liveClipsRef.current;
-                                                    clipDragOriginRef.current = {
-                                                        clipId: clip.id,
-                                                        trackId: track.id,
-                                                        initialClientX: e.clientX,
-                                                        initialStartSec: clip.startSec,
-                                                    };
-                                                    setDraggingClipId(clip.id);
+                                                key={track.id}
+                                                className="track-header"
+                                                data-size={size}
+                                                style={{ '--row-h': rowH } as React.CSSProperties}
+                                                onContextMenu={(e) => {
+                                                    e.preventDefault();
+                                                    openTrackMenuAt(track.id, e.clientX, e.clientY);
                                                 }}
                                             >
-                                                {/* 1. Filmstrip layer for video clips */}
-                                                {frames.length > 0 && (
-                                                    <div className="clip-filmstrip">
-                                                        {frames.map((frameUrl, idx) => (
-                                                            <img key={`${clip.id}-f-${idx}`} src={frameUrl} alt="" />
-                                                        ))}
-                                                    </div>
+                                                {isEditingName ? (
+                                                    <input
+                                                        type="text"
+                                                        className="track-name-input"
+                                                        defaultValue={track.name}
+                                                        autoFocus
+                                                        onBlur={(e) =>
+                                                            void handleRenameTrack(track.id, e.target.value)
+                                                        }
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Enter') {
+                                                                void handleRenameTrack(
+                                                                    track.id,
+                                                                    (e.target as HTMLInputElement).value
+                                                                );
+                                                            } else if (e.key === 'Escape') {
+                                                                setEditingTrackNameId(null);
+                                                            }
+                                                        }}
+                                                    />
+                                                ) : (
+                                                    <span
+                                                        className="track-name"
+                                                        title={track.name}
+                                                        onDoubleClick={() =>
+                                                            setEditingTrackNameId(track.id)
+                                                        }
+                                                    >
+                                                        {track.name}
+                                                    </span>
                                                 )}
 
-                                                {/* 2. Waveform layer when Audio Sound toggle is active */}
-                                                {peaks.length > 0 && (
-                                                    <div className="clip-waveform">
-                                                        {peaks.map((amp, idx) => (
-                                                            <span
-                                                                key={`${clip.id}-w-${idx}`}
-                                                                style={{ height: `${Math.max(12, Math.round(amp * 100))}%` }}
-                                                            />
-                                                        ))}
-                                                    </div>
-                                                )}
-
-                                                <span className="clip-label-text">{clip.label || 'Clip'}</span>
-
-                                                {/* 3. Interactive Audio / Opacity Envelope SVG & Nodes */}
-                                                {activeEnvMode && (
-                                                    <svg
-                                                        className="clip-envelope-svg"
-                                                        viewBox="0 0 100 100"
-                                                        preserveAspectRatio="none"
+                                                <div className="track-actions">
+                                                    <button
+                                                        type="button"
+                                                        className={`track-icon-btn ${track.muted ? 'active-flag' : ''}`}
+                                                        title={track.muted ? 'Unmute' : 'Mute'}
+                                                        aria-label={track.muted ? 'Unmute track' : 'Mute track'}
+                                                        onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
+                                                    >
+                                                        <Icon
+                                                            name={track.muted ? 'volume-mute' : 'volume'}
+                                                            size={14}
+                                                        />
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        className="track-icon-btn track-menu-btn"
+                                                        title="Track options"
+                                                        onMouseDown={(e) => e.stopPropagation()}
                                                         onClick={(e) => {
-                                                            if (track.locked) return;
                                                             e.stopPropagation();
-                                                            const rect = e.currentTarget.getBoundingClientRect();
-                                                            const timeRatio = Number(
-                                                                Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width))).toFixed(3)
-                                                            );
-                                                            const clickedVal = fromSvgClientY(e.clientY, rect);
-
-                                                            const newPoint = {
-                                                                id: `${activeEnvMode[0]}-${crypto.randomUUID().slice(0, 6)}`,
-                                                                timeRatio,
-                                                                value: clickedVal,
-                                                            };
-
-                                                            const beforeClips = liveClipsRef.current;
-                                                            const afterClips = beforeClips.map((c) => {
-                                                                if (c.id !== clip.id) return c;
-                                                                const baseEnv = c.envelopes ?? createDefaultEnvelopes(c.volume, c.opacity);
-                                                                const nextPts =
-                                                                    activeEnvMode === 'audio'
-                                                                        ? [...baseEnv.audioPoints, newPoint]
-                                                                        : [...baseEnv.opacityPoints, newPoint];
-                                                                return {
-                                                                    ...c,
-                                                                    envelopes:
-                                                                        activeEnvMode === 'audio'
-                                                                            ? { ...baseEnv, audioPoints: nextPts }
-                                                                            : { ...baseEnv, opacityPoints: nextPts },
-                                                                };
-                                                            });
-
-                                                            void recordSnapshotAndSave(beforeClips, afterClips);
+                                                            if (isMenuOpen) {
+                                                                setOpenTrackMenuId(null);
+                                                            } else {
+                                                                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                                                openTrackMenuAt(track.id, rect.left, rect.bottom + 4);
+                                                            }
                                                         }}
                                                     >
-                                                        {/* Polyline across control points */}
-                                                        <polyline
-                                                            fill="none"
-                                                            stroke={activeEnvMode === 'audio' ? '#38bdf8' : '#facc15'}
-                                                            strokeWidth="2.5"
-                                                            vectorEffect="non-scaling-stroke"
-                                                            points={points
-                                                                .map((p) => `${(p.timeRatio * 100).toFixed(2)},${toSvgY(p.value).toFixed(2)}`)
-                                                                .join(' ')}
-                                                        />
-
-                                                        {/* Clickable/draggable segments between adjacent points */}
-                                                        {points.slice(0, -1).map((p1, idx) => {
-                                                            const p2 = points[idx + 1];
-                                                            return (
-                                                                <line
-                                                                    key={`seg-${p1.id}-${p2.id}`}
-                                                                    x1={(p1.timeRatio * 100).toFixed(2)}
-                                                                    y1={toSvgY(p1.value).toFixed(2)}
-                                                                    x2={(p2.timeRatio * 100).toFixed(2)}
-                                                                    y2={toSvgY(p2.value).toFixed(2)}
-                                                                    stroke="transparent"
-                                                                    strokeWidth="10"
-                                                                    vectorEffect="non-scaling-stroke"
-                                                                    style={{ cursor: track.locked ? 'default' : 'ns-resize' }}
-                                                                    onMouseDown={(e) => {
-                                                                        if (track.locked || e.button !== 0) return;
-                                                                        e.stopPropagation();
-                                                                        gestureStartClipsRef.current = liveClipsRef.current;
-                                                                        setEnvelopeDrag({
-                                                                            clipId: clip.id,
-                                                                            mode: activeEnvMode,
-                                                                            pointId: null,
-                                                                            startClientY: e.clientY,
-                                                                            initialPoints: points.map((pt) => ({ ...pt })),
-                                                                            maxValue: maxEnvValue,
-                                                                        });
-                                                                    }}
-                                                                />
-                                                            );
-                                                        })}
-
-                                                        {/* Individual draggable keyframe nodes */}
-                                                        {points.map((pt) => (
-                                                            <circle
-                                                                key={pt.id}
-                                                                cx={(pt.timeRatio * 100).toFixed(2)}
-                                                                cy={toSvgY(pt.value).toFixed(2)}
-                                                                r="4"
-                                                                fill="#ffffff"
-                                                                stroke={activeEnvMode === 'audio' ? '#0284c7' : '#ca8a04'}
-                                                                strokeWidth="2"
-                                                                vectorEffect="non-scaling-stroke"
-                                                                style={{ cursor: track.locked ? 'default' : 'ns-resize' }}
-                                                                onMouseDown={(e) => {
-                                                                    if (track.locked || e.button !== 0) return;
-                                                                    e.stopPropagation();
-                                                                    gestureStartClipsRef.current = liveClipsRef.current;
-                                                                    setEnvelopeDrag({
-                                                                        clipId: clip.id,
-                                                                        mode: activeEnvMode,
-                                                                        pointId: pt.id,
-                                                                        startClientY: e.clientY,
-                                                                        initialPoints: points.map((p) => ({ ...p })),
-                                                                        maxValue: maxEnvValue,
-                                                                    });
-                                                                }}
-                                                            />
-                                                        ))}
-                                                    </svg>
-                                                )}
+                                                        <Icon name="more-vertical" size={14} />
+                                                    </button>
+                                                </div>
                                             </div>
                                         );
                                     })}
                                 </div>
                             </div>
-                        );
-                    })}
-                </div>
+
+                            <div
+                                className="timeline-lanes-scroll"
+                                ref={tracksScrollRef}
+                                onMouseDown={(e) => {
+                                    const t = e.target as HTMLElement;
+                                    if (t === e.currentTarget || t.classList.contains('track-lane')) {
+                                        setSelectedClipId(null);
+                                    }
+                                }}
+                                onScroll={(e) => {
+                                    if (headerScrollRef.current) {
+                                        headerScrollRef.current.scrollTop = e.currentTarget.scrollTop;
+                                    }
+                                }}
+                            >
+                                <div
+                                    ref={rulerRef}
+                                    className="timeline-ruler"
+                                    style={{ width: '100%', minWidth: `${laneContentWidthPx}px` }}
+                                    onMouseDown={(e) => {
+                                        if (e.button !== 0) return;
+                                        setIsPlaying(false);
+                                        updatePlayheadFromClientX(e.clientX);
+                                        setIsScrubbingPlayhead(true);
+                                    }}
+                                >
+                                    <div className="ruler-ticks-area">
+                                        {(() => {
+                                            const majorStep = getTimecodeLabelStepSec(pixelsPerSec);
+                                            const subStep = majorStep / 10;
+                                            const ticks: React.ReactNode[] = [];
+                                            const totalSteps = Math.floor((totalDuration + 1e-6) / subStep);
+                                            for (let i = 0; i <= totalSteps; i++) {
+                                                const t = Number((i * subStep).toFixed(3));
+                                                const isMajor = i % 10 === 0;
+                                                const isMid = i % 5 === 0 && !isMajor;
+                                                ticks.push(
+                                                    <div
+                                                        key={i}
+                                                        className={`ruler-tick ${isMajor ? 'major' : isMid ? 'mid' : 'minor'}`}
+                                                        style={{ left: `${secToPx(t, pixelsPerSec)}px` }}
+                                                    >
+                                                        {isMajor && <span>{formatRulerTimecode(t)}</span>}
+                                                    </div>
+                                                );
+                                            }
+                                            return ticks;
+                                        })()}
+                                    </div>
+                                    <div
+                                        className="playhead-line"
+                                        style={{ left: `${secToPx(playheadSec, pixelsPerSec)}px` }}
+                                    >
+                                        <span className="playhead-knob" />
+                                    </div>
+                                </div>
+
+                                <div
+                                    className="timeline-lanes"
+                                    style={{ width: '100%', minWidth: `${laneContentWidthPx}px` }}
+                                >
+                                    {project.tracks.map((track) => {
+                                        const trackClips = liveClips.filter((c) => c.trackId === track.id);
+                                        const rowSize = trackSize[track.id] ?? 'medium';
+                                        const rowH =
+                                            rowSize === 'small' ? '30px' : rowSize === 'large' ? '96px' : '60px';
+                                        return (
+                                            <div
+                                                key={track.id}
+                                                ref={(el) => {
+                                                    trackRowRefs.current[track.id] = el;
+                                                }}
+                                                className="timeline-track-row"
+                                                data-size={rowSize}
+                                                style={{
+                                                    width: '100%',
+                                                    minWidth: `${laneContentWidthPx}px`,
+                                                    '--row-h': rowH,
+                                                } as React.CSSProperties}
+                                            >
+                                                <div
+                                                    className="track-lane"
+                                                    style={{ width: '100%', minWidth: `${laneContentWidthPx}px` }}
+                                                >
+                                                    {trackClips.map((clip) => {
+                                                        const asset = project.assets.find((a) => a.id === clip.assetId);
+                                                        const frames =
+                                                            asset?.type === 'video'
+                                                                ? filmstripMap[asset.id] ?? []
+                                                                : [];
+                                                        const peaks =
+                                                            showAudioSound && asset ? waveformMap[asset.id] ?? [] : [];
+                                                        const isAudioOnly = asset?.type === 'audio';
+
+                                                        const activeEnvMode: 'audio' | 'opacity' | null = showAudioLevel
+                                                            ? 'audio'
+                                                            : showOpacityLevel
+                                                                ? 'opacity'
+                                                                : null;
+
+                                                        const maxEnvValue = activeEnvMode === 'audio' ? 1.5 : 1;
+                                                        const env =
+                                                            clip.envelopes ??
+                                                            createDefaultEnvelopes(clip.volume, clip.opacity);
+                                                        const points =
+                                                            activeEnvMode === 'audio'
+                                                                ? [...env.audioPoints].sort(
+                                                                    (a, b) => a.timeRatio - b.timeRatio
+                                                                )
+                                                                : activeEnvMode === 'opacity'
+                                                                    ? [...env.opacityPoints].sort(
+                                                                        (a, b) => a.timeRatio - b.timeRatio
+                                                                    )
+                                                                    : [];
+
+                                                        const toSvgY = (val: number) => {
+                                                            const ratio = Math.min(1, Math.max(0, val / maxEnvValue));
+                                                            return 90 - ratio * 80;
+                                                        };
+
+                                                        const fromSvgClientY = (clientY: number, rect: DOMRect) => {
+                                                            const normY = Math.min(
+                                                                1,
+                                                                Math.max(
+                                                                    0,
+                                                                    (clientY - rect.top) / Math.max(1, rect.height)
+                                                                )
+                                                            );
+                                                            const valueRatio = Math.min(
+                                                                1,
+                                                                Math.max(0, (0.9 - normY) / 0.8)
+                                                            );
+                                                            return Number((valueRatio * maxEnvValue).toFixed(2));
+                                                        };
+
+                                                        return (
+                                                            <div
+                                                                key={clip.id}
+                                                                className={`timeline-clip ${clip.id === selectedClipId ? 'selected' : ''
+                                                                    }`}
+                                                                data-audio-only={isAudioOnly ? 'true' : 'false'}
+                                                                style={{
+                                                                    left: `${secToPx(clip.startSec, pixelsPerSec)}px`,
+                                                                    width: `${Math.max(
+                                                                        36,
+                                                                        secToPx(clip.durationSec, pixelsPerSec)
+                                                                    )}px`,
+                                                                }}
+                                                                onClick={() => setSelectedClipId(clip.id)}
+                                                                onMouseDown={(e) => {
+                                                                    if (track.locked || e.button !== 0) return;
+                                                                    e.stopPropagation();
+                                                                    setSelectedClipId(clip.id);
+                                                                    gestureStartClipsRef.current = liveClipsRef.current;
+                                                                    clipDragOriginRef.current = {
+                                                                        clipId: clip.id,
+                                                                        trackId: track.id,
+                                                                        initialClientX: e.clientX,
+                                                                        initialStartSec: clip.startSec,
+                                                                    };
+                                                                    setDraggingClipId(clip.id);
+                                                                }}
+                                                            >
+                                                                {/* Filmstrip (video) */}
+                                                                {asset?.type === 'video' && frames.length > 0 && (
+                                                                    <div className="clip-filmstrip">
+                                                                        {frames.map((frameUrl, idx) => (
+                                                                            <img
+                                                                                key={`${clip.id}-f-${idx}`}
+                                                                                src={frameUrl}
+                                                                                alt=""
+                                                                                draggable={false}
+                                                                            />
+                                                                        ))}
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Waveform (audio / video with audio) */}
+                                                                {peaks.length > 0 && (
+                                                                    <div className="clip-waveform">
+                                                                        <svg
+                                                                            className="clip-waveform-svg"
+                                                                            viewBox="0 0 100 100"
+                                                                            preserveAspectRatio="none"
+                                                                            aria-hidden
+                                                                        >
+                                                                            <path d={buildWaveformPath(peaks)} />
+                                                                        </svg>
+                                                                    </div>
+                                                                )}
+
+                                                                {/* Label */}
+                                                                <span className="clip-hover-label">
+                                                                    {clip.label || asset?.name || 'Clip'}
+                                                                </span>
+
+                                                                {/* Envelope SVG (unchanged from 3A) */}
+                                                                {activeEnvMode && (
+                                                                    <svg
+                                                                        className="clip-envelope-svg"
+                                                                        viewBox="0 0 100 100"
+                                                                        preserveAspectRatio="none"
+                                                                        onClick={(e) => {
+                                                                            if (track.locked) return;
+                                                                            e.stopPropagation();
+                                                                            const rect =
+                                                                                e.currentTarget.getBoundingClientRect();
+                                                                            const timeRatio = Number(
+                                                                                Math.min(
+                                                                                    1,
+                                                                                    Math.max(
+                                                                                        0,
+                                                                                        (e.clientX - rect.left) /
+                                                                                        Math.max(1, rect.width)
+                                                                                    )
+                                                                                ).toFixed(3)
+                                                                            );
+                                                                            const clickedVal = fromSvgClientY(
+                                                                                e.clientY,
+                                                                                rect
+                                                                            );
+
+                                                                            const newPoint = {
+                                                                                id: `${activeEnvMode[0]}-${crypto
+                                                                                    .randomUUID()
+                                                                                    .slice(0, 6)}`,
+                                                                                timeRatio,
+                                                                                value: clickedVal,
+                                                                            };
+
+                                                                            const beforeClips = liveClipsRef.current;
+                                                                            const afterClips = beforeClips.map((c) => {
+                                                                                if (c.id !== clip.id) return c;
+                                                                                const baseEnv =
+                                                                                    c.envelopes ??
+                                                                                    createDefaultEnvelopes(
+                                                                                        c.volume,
+                                                                                        c.opacity
+                                                                                    );
+                                                                                const nextPts =
+                                                                                    activeEnvMode === 'audio'
+                                                                                        ? [...baseEnv.audioPoints, newPoint]
+                                                                                        : [...baseEnv.opacityPoints, newPoint];
+                                                                                return {
+                                                                                    ...c,
+                                                                                    envelopes:
+                                                                                        activeEnvMode === 'audio'
+                                                                                            ? { ...baseEnv, audioPoints: nextPts }
+                                                                                            : { ...baseEnv, opacityPoints: nextPts },
+                                                                                };
+                                                                            });
+
+                                                                            void recordSnapshotAndSave(
+                                                                                beforeClips,
+                                                                                afterClips
+                                                                            );
+                                                                        }}
+                                                                    >
+                                                                        <polyline
+                                                                            fill="none"
+                                                                            stroke={
+                                                                                activeEnvMode === 'audio'
+                                                                                    ? '#38bdf8'
+                                                                                    : '#facc15'
+                                                                            }
+                                                                            strokeWidth="2.5"
+                                                                            vectorEffect="non-scaling-stroke"
+                                                                            points={points
+                                                                                .map(
+                                                                                    (p) =>
+                                                                                        `${(p.timeRatio * 100).toFixed(2)},${toSvgY(p.value).toFixed(2)}`
+                                                                                )
+                                                                                .join(' ')}
+                                                                        />
+
+                                                                        {points.slice(0, -1).map((p1, idx) => {
+                                                                            const p2 = points[idx + 1];
+                                                                            return (
+                                                                                <line
+                                                                                    key={`seg-${p1.id}-${p2.id}`}
+                                                                                    x1={(p1.timeRatio * 100).toFixed(2)}
+                                                                                    y1={toSvgY(p1.value).toFixed(2)}
+                                                                                    x2={(p2.timeRatio * 100).toFixed(2)}
+                                                                                    y2={toSvgY(p2.value).toFixed(2)}
+                                                                                    stroke="transparent"
+                                                                                    strokeWidth="10"
+                                                                                    vectorEffect="non-scaling-stroke"
+                                                                                    style={{
+                                                                                        cursor: track.locked
+                                                                                            ? 'default'
+                                                                                            : 'ns-resize',
+                                                                                    }}
+                                                                                    onMouseDown={(e) => {
+                                                                                        if (
+                                                                                            track.locked ||
+                                                                                            e.button !== 0
+                                                                                        )
+                                                                                            return;
+                                                                                        e.stopPropagation();
+                                                                                        gestureStartClipsRef.current =
+                                                                                            liveClipsRef.current;
+                                                                                        setEnvelopeDrag({
+                                                                                            clipId: clip.id,
+                                                                                            mode: activeEnvMode,
+                                                                                            pointId: null,
+                                                                                            startClientY: e.clientY,
+                                                                                            initialPoints: points.map(
+                                                                                                (pt) => ({
+                                                                                                    ...pt,
+                                                                                                })
+                                                                                            ),
+                                                                                            maxValue: maxEnvValue,
+                                                                                        });
+                                                                                    }}
+                                                                                />
+                                                                            );
+                                                                        })}
+
+                                                                        {points.map((pt) => (
+                                                                            <circle
+                                                                                key={pt.id}
+                                                                                cx={(pt.timeRatio * 100).toFixed(2)}
+                                                                                cy={toSvgY(pt.value).toFixed(2)}
+                                                                                r="4"
+                                                                                fill="#ffffff"
+                                                                                stroke={
+                                                                                    activeEnvMode === 'audio'
+                                                                                        ? '#0284c7'
+                                                                                        : '#ca8a04'
+                                                                                }
+                                                                                strokeWidth="2"
+                                                                                vectorEffect="non-scaling-stroke"
+                                                                                style={{
+                                                                                    cursor: track.locked
+                                                                                        ? 'default'
+                                                                                        : 'ns-resize',
+                                                                                }}
+                                                                                onMouseDown={(e) => {
+                                                                                    if (
+                                                                                        track.locked ||
+                                                                                        e.button !== 0
+                                                                                    )
+                                                                                        return;
+                                                                                    e.stopPropagation();
+                                                                                    gestureStartClipsRef.current =
+                                                                                        liveClipsRef.current;
+                                                                                    setEnvelopeDrag({
+                                                                                        clipId: clip.id,
+                                                                                        mode: activeEnvMode,
+                                                                                        pointId: pt.id,
+                                                                                        startClientY: e.clientY,
+                                                                                        initialPoints: points.map(
+                                                                                            (p) => ({
+                                                                                                ...p,
+                                                                                            })
+                                                                                        ),
+                                                                                        maxValue: maxEnvValue,
+                                                                                    });
+                                                                                }}
+                                                                            />
+                                                                        ))}
+                                                                    </svg>
+                                                                )}
+
+                                                                {/* Task 7: trim handles */}
+                                                                <div
+                                                                    className="clip-trim-handle clip-trim-left"
+                                                                    onMouseDown={(e) => {
+                                                                        if (track.locked || e.button !== 0) return;
+                                                                        e.stopPropagation();
+                                                                        startTrim('left', clip, e.clientX);
+                                                                    }}
+                                                                />
+                                                                <div
+                                                                    className="clip-trim-handle clip-trim-right"
+                                                                    onMouseDown={(e) => {
+                                                                        if (track.locked || e.button !== 0) return;
+                                                                        e.stopPropagation();
+                                                                        startTrim('right', clip, e.clientX);
+                                                                    }}
+                                                                />
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            </div>
+                        </div>
+                    );
+                })()}
+
+                {openTrackMenuId && (() => {
+                    const track = project.tracks.find((t) => t.id === openTrackMenuId);
+                    if (!track) return null;
+                    const trackIndex = project.tracks.findIndex((t) => t.id === track.id);
+                    const size = trackSize[track.id] ?? 'medium';
+
+                    return (
+                        <div
+                            className="track-menu track-context-menu"
+                            style={{ left: trackMenuPos.x, top: trackMenuPos.y }}
+                            onMouseDown={(e) => e.stopPropagation()}
+                        >
+                            <button
+                                type="button"
+                                disabled={trackIndex === 0}
+                                onClick={() => {
+                                    void handleMoveTrack(track.id, -1);
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                Move up
+                            </button>
+                            <button
+                                type="button"
+                                disabled={trackIndex === project.tracks.length - 1}
+                                onClick={() => {
+                                    void handleMoveTrack(track.id, 1);
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                Move down
+                            </button>
+                            <div className="track-menu-sep" />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    void handleToggleTrackFlag(track.id, 'locked');
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                <Icon name={track.locked ? 'unlock' : 'lock'} size={14} />
+                                {track.locked ? 'Unlock track' : 'Lock track'}
+                            </button>
+                            <div className="track-menu-sep" />
+                            <div className="track-menu-label">Audio &amp; opacity</div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowAudioLevel((v) => !v);
+                                    setShowOpacityLevel(false);
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                {showAudioLevel ? '✓ ' : ''}Show audio level
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setShowOpacityLevel((v) => !v);
+                                    setShowAudioLevel(false);
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                {showOpacityLevel ? '✓ ' : ''}Show opacity level
+                            </button>
+                            <div className="track-menu-sep" />
+                            <div className="track-menu-label">Change track height</div>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setTrackSize((s) => ({ ...s, [track.id]: 'small' }));
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                {size === 'small' ? '✓ ' : ''}Small
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setTrackSize((s) => ({ ...s, [track.id]: 'medium' }));
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                {size === 'medium' ? '✓ ' : ''}Medium
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setTrackSize((s) => ({ ...s, [track.id]: 'large' }));
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                {size === 'large' ? '✓ ' : ''}Large
+                            </button>
+                            <div className="track-menu-sep" />
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setEditingTrackNameId(track.id);
+                                    setOpenTrackMenuId(null);
+                                }}
+                            >
+                                Rename
+                            </button>
+                            <button
+                                type="button"
+                                className="danger"
+                                onClick={() => void handleDeleteTrack(track.id)}
+                            >
+                                Delete track
+                            </button>
+                        </div>
+                    );
+                })()}
             </footer>
         </div>
     );

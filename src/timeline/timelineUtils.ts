@@ -113,7 +113,7 @@ export function getRulerStepSeconds(pixelsPerSec: number): number {
  */
 export function getTimecodeLabelStepSec(pixelsPerSec: number): number {
   const candidates = [0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
-  const minLabelPx = 78; // width needed for "00:00:00" style label + padding
+  const minLabelPx = 78; // width needed for timecode label + padding
   for (const step of candidates) {
     if (step * pixelsPerSec >= minLabelPx) return step;
   }
