@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import type { MediaAsset, MediaType, TimelineClip, VideoProject } from '../types/project';
 import { loadMediaFile, saveMediaFile } from '../storage/opfs';
 import { exportRawProjectBundle } from '../storage/bundle';
@@ -34,8 +35,25 @@ interface HistorySnapshot {
     clips: TimelineClip[];
 }
 
-const TRACK_HEADER_WIDTH = 180;
+const TRACK_HEADER_WIDTH = 204;
+const TOOLBAR_HEIGHT = 38;
+const RULER_HEIGHT = 30;
+const AUTO_FIT_TRACKS = 4;
+const MAX_AUTO_FIT_TRACKS = 8;
+const ABSOLUTE_MIN_TRACKS = 1;
+const ROW_HEIGHT_SMALL = 30;
+const ROW_HEIGHT_MEDIUM = 60;
+const ROW_HEIGHT_LARGE = 96;
+const DEFAULT_TRACK_HEIGHT = ROW_HEIGHT_MEDIUM;
 const SNAP_STEP = 0.25;
+
+type TrackSizeVariant = 'small' | 'medium' | 'large';
+
+function getRowHeightPx(size: TrackSizeVariant = 'medium'): number {
+    if (size === 'small') return ROW_HEIGHT_SMALL;
+    if (size === 'large') return ROW_HEIGHT_LARGE;
+    return ROW_HEIGHT_MEDIUM;
+}
 
 function detectMediaType(mime: string): MediaType {
     if (mime.startsWith('video/')) return 'video';
@@ -60,30 +78,85 @@ function formatBadgeDuration(sec?: number): string {
 
 function buildWaveformPath(peaks: number[], samples = 140): string {
     if (!peaks.length) return '';
+    const avg = peaks.reduce((a, b) => a + b, 0) / Math.max(1, peaks.length);
+    let maxDev = 0;
+    for (const p of peaks) {
+        const d = Math.abs(p - avg);
+        if (d > maxDev) maxDev = d;
+    }
+    const flat = maxDev < 0.015;
     const vals: number[] = [];
+
     for (let i = 0; i < samples; i++) {
         const pos = (i / Math.max(1, samples - 1)) * (peaks.length - 1);
         const lo = Math.floor(pos);
         const hi = Math.min(peaks.length - 1, Math.ceil(pos));
         const frac = pos - lo;
-        const amp = peaks[lo] * (1 - frac) + peaks[hi] * frac;
-        vals.push(Math.max(0.04, Math.min(1, amp)));
+        const raw = peaks[lo] * (1 - frac) + peaks[hi] * frac;
+
+        let amp: number;
+        if (flat || avg <= 0.001) {
+            const slow = 0.42 + 0.22 * Math.sin(i * 0.09) + 0.08 * Math.cos(i * 0.31);
+            const fast = 0.16 * Math.abs(Math.sin(i * 1.7 + 0.5));
+            amp = Math.min(0.78, Math.max(0.12, slow + fast));
+        } else {
+            const dev = Math.abs(raw - avg);
+            const shaped = Math.pow(Math.min(1, dev / maxDev), 0.6);
+            amp = 0.12 + shaped * 0.62;
+        }
+        vals.push(amp);
     }
 
     const top = vals
-        .map((v, i) => `${((i / (samples - 1)) * 100).toFixed(2)},${(50 - v * 44).toFixed(2)}`)
+        .map((v, i) => `${((i / (samples - 1)) * 100).toFixed(2)},${(50 - v * 42).toFixed(2)}`)
         .join(' ');
-
     const bottom = vals
         .slice()
         .reverse()
         .map((v, revIdx) => {
             const i = samples - 1 - revIdx;
-            return `${((i / (samples - 1)) * 100).toFixed(2)},${(50 + v * 44).toFixed(2)}`;
+            return `${((i / (samples - 1)) * 100).toFixed(2)},${(50 + v * 42).toFixed(2)}`;
         })
         .join(' ');
-
     return `M ${top} L ${bottom} Z`;
+}
+
+function buildSmoothEnvelopePath(
+    points: Array<{ timeRatio: number; value: number }>,
+    maxValue: number
+): string {
+    if (!points.length) return '';
+    const sorted = [...points].sort((a, b) => a.timeRatio - b.timeRatio);
+    const toX = (t: number) => t * 100;
+    const toY = (v: number) => {
+        const ratio = Math.min(1, Math.max(0, v / maxValue));
+        return 90 - ratio * 80;
+    };
+    if (sorted.length === 1) {
+        const y = toY(sorted[0].value);
+        return `M 0 ${y} L 100 ${y}`;
+    }
+    let d = `M ${toX(sorted[0].timeRatio).toFixed(2)} ${toY(sorted[0].value).toFixed(2)}`;
+    for (let i = 0; i < sorted.length - 1; i++) {
+        const p0 = sorted[Math.max(0, i - 1)];
+        const p1 = sorted[i];
+        const p2 = sorted[i + 1];
+        const p3 = sorted[Math.min(sorted.length - 1, i + 2)];
+        const x0 = toX(p0.timeRatio);
+        const y0 = toY(p0.value);
+        const x1 = toX(p1.timeRatio);
+        const y1 = toY(p1.value);
+        const x2 = toX(p2.timeRatio);
+        const y2 = toY(p2.value);
+        const x3 = toX(p3.timeRatio);
+        const y3 = toY(p3.value);
+        const cp1x = x1 + (x2 - x0) / 6;
+        const cp1y = y1 + (y2 - y0) / 6;
+        const cp2x = x2 - (x3 - x1) / 6;
+        const cp2y = y2 - (y3 - y1) / 6;
+        d += ` C ${cp1x.toFixed(2)} ${cp1y.toFixed(2)}, ${cp2x.toFixed(2)} ${cp2y.toFixed(2)}, ${x2.toFixed(2)} ${y2.toFixed(2)}`;
+    }
+    return d;
 }
 
 /** One-shot async duration probe for a media URL (video or audio). */
@@ -96,7 +169,10 @@ function probeMediaDuration(url: string, type: MediaType): Promise<number> {
         const el = document.createElement(type === 'video' ? 'video' : 'audio');
         el.preload = 'metadata';
         el.src = url;
-        el.onloadedmetadata = () => resolve(el.duration || 0);
+        el.onloadedmetadata = () => {
+            const d = el.duration;
+            resolve(Number.isFinite(d) && d > 0 ? d : 0);
+        };
         el.onerror = () => resolve(0);
     });
 }
@@ -121,7 +197,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     // Track sizes (S/M/L) and open 3-dot menus, keyed by trackId
     const [trackSize, setTrackSize] = useState<Record<string, 'small' | 'medium' | 'large'>>({});
     const [openTrackMenuId, setOpenTrackMenuId] = useState<string | null>(null);
+    const [addTrackMenuOpen, setAddTrackMenuOpen] = useState(false);
     const [trackMenuPos, setTrackMenuPos] = useState({ x: 0, y: 0 });
+    const [addTrackMenuPos, setAddTrackMenuPos] = useState({ x: 0, y: 0 });
     const [editingTrackNameId, setEditingTrackNameId] = useState<string | null>(null);
     const [waveformMap, setWaveformMap] = useState<Record<string, number[]>>({});
     const [filmstripMap, setFilmstripMap] = useState<Record<string, string[]>>({});
@@ -131,6 +209,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const liveClipsRef = useRef<TimelineClip[]>(project.clips);
     const projectRef = useRef<VideoProject>(project);
     projectRef.current = project;
+
+    const [trackVolumeMap, setTrackVolumeMap] = useState<Record<string, number>>({});
+    const playheadRef = useRef(0);
+    if (!isPlaying) {
+        playheadRef.current = playheadSec;
+    }
+    const playheadLineRef = useRef<HTMLDivElement | null>(null);
+    const timecodeRef = useRef<HTMLSpanElement | null>(null);
+    const drawCanvasAtTimeRef = useRef<((time: number, playing: boolean) => void) | null>(null);
 
     useEffect(() => {
         setLiveClips(project.clips);
@@ -151,6 +238,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const rulerRef = useRef<HTMLDivElement | null>(null);
     const tracksScrollRef = useRef<HTMLDivElement | null>(null);
     const headerScrollRef = useRef<HTMLDivElement | null>(null);
+    const headerContentRef = useRef<HTMLDivElement | null>(null);
+    const headerOffsetYRef = useRef(0);
     const trackRowRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
     // Timeline clip drag state
@@ -159,9 +248,213 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const pixelsPerSecRef = useRef(pixelsPerSec);
     pixelsPerSecRef.current = pixelsPerSec;
     const [binWidthPx, setBinWidthPx] = useState(380);
-    const [timelineHeightPx, setTimelineHeightPx] = useState(() =>
-        Math.max(210, Math.round(window.innerHeight * 0.44))
+    const toolbarRef = useRef<HTMLDivElement | null>(null);
+    const lanesContainerRef = useRef<HTMLDivElement | null>(null);
+    const [measuredChrome, setMeasuredChrome] = useState({
+        toolbar: TOOLBAR_HEIGHT,
+        ruler: RULER_HEIGHT,
+    });
+
+    useLayoutEffect(() => {
+        const updateChromeSizes = () => {
+            const tbH = toolbarRef.current?.getBoundingClientRect().height;
+            const rlH = rulerRef.current?.getBoundingClientRect().height;
+            setMeasuredChrome((prev) => {
+                const nextToolbar = tbH && tbH > 0 ? Math.round(tbH) : TOOLBAR_HEIGHT;
+                const nextRuler = rlH && rlH > 0 ? Math.round(rlH) : RULER_HEIGHT;
+                if (prev.toolbar === nextToolbar && prev.ruler === nextRuler) return prev;
+                return { toolbar: nextToolbar, ruler: nextRuler };
+            });
+        };
+
+        updateChromeSizes();
+        if (typeof ResizeObserver === 'undefined') return;
+        const ro = new ResizeObserver(updateChromeSizes);
+        if (toolbarRef.current) ro.observe(toolbarRef.current);
+        if (rulerRef.current) ro.observe(rulerRef.current);
+        return () => ro.disconnect();
+    }, []);
+
+    const chromeHeight = measuredChrome.toolbar + measuredChrome.ruler;
+
+    const trackTotalHeight = useMemo(
+        () =>
+            project.tracks.reduce(
+                (sum, t) => sum + getRowHeightPx(trackSize[t.id] ?? 'medium'),
+                0
+            ),
+        [project.tracks, trackSize]
     );
+
+    const exactContentHeight = chromeHeight + trackTotalHeight;
+
+    // Horizontal-scrollbar compensation: when lane content is wider than the
+    // scroller, the horizontal scrollbar eats ~10px of vertical space and would
+    // otherwise force a phantom vertical scrollbar at exact-fit height.
+    const [hScrollComp, setHScrollComp] = useState(0);
+    const hScrollCompRef = useRef(hScrollComp);
+    hScrollCompRef.current = hScrollComp;
+
+    const viewportCap = Math.round(window.innerHeight * 0.85);
+
+    // Max the dock may ever be: fit the actual tracks (no reserved empty space),
+    // capped at 8 medium rows + chrome + horizontal-scrollbar compensation.
+    const timelineMaxHeight = Math.min(
+        viewportCap,
+        chromeHeight +
+            Math.min(trackTotalHeight, MAX_AUTO_FIT_TRACKS * DEFAULT_TRACK_HEIGHT) +
+            hScrollComp
+    );
+    const timelineMaxHeightRef = useRef(timelineMaxHeight);
+    timelineMaxHeightRef.current = timelineMaxHeight;
+
+    // Floor: chrome only when no tracks (no empty pit); otherwise chrome + one small row.
+    const timelineFloorHeight =
+        project.tracks.length === 0
+            ? chromeHeight
+            : chromeHeight + ROW_HEIGHT_SMALL;
+    const timelineFloorHeightRef = useRef(timelineFloorHeight);
+    timelineFloorHeightRef.current = timelineFloorHeight;
+
+    const [timelineHeightPx, setTimelineHeightPx] = useState(() => {
+        const chrome = TOOLBAR_HEIGHT + RULER_HEIGHT;
+        const rows = project.tracks.reduce(
+            (sum, t) => sum + getRowHeightPx(trackSize[t.id] ?? 'medium'),
+            0
+        );
+        const floor = rows === 0 ? chrome : chrome + ROW_HEIGHT_SMALL;
+        const cap = Math.min(
+            Math.round(window.innerHeight * 0.85),
+            chrome + MAX_AUTO_FIT_TRACKS * DEFAULT_TRACK_HEIGHT
+        );
+        return Math.max(floor, Math.min(cap, chrome + rows));
+    });
+
+    // Auto-fit rule:
+    // - On ADD: grow the dock only until it can show up to AUTO_FIT_TRACKS (4)
+    //   tracks. Adding further tracks beyond 4 must NOT resize the dock — they
+    //   use the vertical scrollbar instead. If the dock is already taller than
+    //   the 4-track ceiling (user manually enlarged it), keep it as-is.
+    // - On DELETE: shrink the dock to fit the remaining content so no gap remains.
+    // - On row-size change / horizontal-scrollbar compensation change with the
+    //   same track count: fit up to the 4-track ceiling if the dock was at or
+    //   below that ceiling; otherwise just clamp without forcing a resize.
+    const prevTrackCountForDockRef = useRef(project.tracks.length);
+    // True after the user manually drags the dock resizer; cleared on add/delete.
+    const userDockOverrideRef = useRef(false);
+
+    useEffect(() => {
+        const prevCount = prevTrackCountForDockRef.current;
+        prevTrackCountForDockRef.current = project.tracks.length;
+        const count = project.tracks.length;
+
+        if (count !== prevCount) {
+            userDockOverrideRef.current = false;
+        }
+
+        const cap = timelineMaxHeightRef.current;
+        const floor = timelineFloorHeightRef.current;
+        const contentFit = chromeHeight + trackTotalHeight + hScrollCompRef.current;
+
+        let firstRowsHeight = 0;
+        const firstN = Math.min(count, AUTO_FIT_TRACKS);
+        for (let i = 0; i < firstN; i++) {
+            const t = project.tracks[i];
+            if (!t) break;
+            firstRowsHeight += getRowHeightPx(trackSize[t.id] ?? 'medium');
+        }
+        const autoFitCeiling = chromeHeight + firstRowsHeight + hScrollCompRef.current;
+
+        setTimelineHeightPx((prev) => {
+            let next = prev;
+
+            if (count > prevCount) {
+                next = Math.max(prev, Math.min(autoFitCeiling, contentFit));
+            } else if (count < prevCount) {
+                next = contentFit;
+            } else {
+                if (contentFit < prev) {
+                    next = contentFit;
+                } else if (!userDockOverrideRef.current && prev <= autoFitCeiling) {
+                    next = Math.min(autoFitCeiling, contentFit);
+                }
+            }
+
+            return Math.max(floor, Math.min(cap, next));
+        });
+    }, [
+        project.tracks.length,
+        trackTotalHeight,
+        chromeHeight,
+        hScrollComp,
+        project.tracks,
+        trackSize,
+    ]);
+
+    const totalDuration = useMemo(() => {
+        const maxEnd = liveClips.reduce(
+            (acc, c) => Math.max(acc, c.startSec + c.durationSec),
+            0
+        );
+        return Math.max(30, Math.ceil(maxEnd + 10));
+    }, [liveClips]);
+
+    // Collapse empty space below the last track (never grows, respects 4-track ceiling + manual resize).
+    useLayoutEffect(() => {
+        const scrollEl = tracksScrollRef.current;
+        const toolbarEl = toolbarRef.current;
+        if (!scrollEl || !toolbarEl) return;
+
+        const measureAndFit = () => {
+            if (userDockOverrideRef.current) return;
+
+            const toolbarH = Math.round(toolbarEl.getBoundingClientRect().height);
+            const rowsH = trackTotalHeight;
+            const rulerH = measuredChrome.ruler || RULER_HEIGHT;
+            const overflowingX = scrollEl.scrollWidth > scrollEl.clientWidth + 1;
+            const barH = overflowingX
+                ? Math.max(
+                      hScrollCompRef.current,
+                      Math.round(scrollEl.offsetHeight - scrollEl.clientHeight)
+                  )
+                : 0;
+
+            let firstRowsH = 0;
+            const firstN = Math.min(project.tracks.length, AUTO_FIT_TRACKS);
+            for (let i = 0; i < firstN; i++) {
+                const tr = project.tracks[i];
+                if (!tr) break;
+                firstRowsH += getRowHeightPx(trackSize[tr.id] ?? 'medium');
+            }
+            const ceiling = toolbarH + rulerH + firstRowsH + barH;
+            const exact = toolbarH + rulerH + rowsH + barH;
+            const target = Math.max(
+                timelineFloorHeightRef.current,
+                Math.min(timelineMaxHeightRef.current, Math.min(ceiling, exact))
+            );
+
+            setTimelineHeightPx((prev) => (prev > target + 1 ? target : prev));
+        };
+
+        measureAndFit();
+        const raf = requestAnimationFrame(measureAndFit);
+        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measureAndFit) : null;
+        ro?.observe(scrollEl);
+        if (lanesContainerRef.current) ro?.observe(lanesContainerRef.current);
+        return () => {
+            cancelAnimationFrame(raf);
+            ro?.disconnect();
+        };
+    }, [
+        project.tracks.length,
+        project.tracks,
+        trackTotalHeight,
+        trackSize,
+        pixelsPerSec,
+        totalDuration,
+        hScrollComp,
+        measuredChrome.ruler,
+    ]);
     const [resizingPanel, setResizingPanel] = useState<'bin' | 'timeline' | null>(null);
     const editorLayoutRef = useRef<HTMLDivElement | null>(null);
 
@@ -172,7 +465,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         startValue: number;
     } | null>(null);
 
-    const openTrackMenuAt = (trackId: string, clientX: number, clientY: number) => {
+    const openTrackMenuAt = useCallback((trackId: string, clientX: number, clientY: number) => {
         const menuW = 210;
         const menuH = 380;
         setTrackMenuPos({
@@ -180,7 +473,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             y: Math.max(8, Math.min(clientY, window.innerHeight - menuH - 8)),
         });
         setOpenTrackMenuId(trackId);
-    };
+    }, []);
+
+    const openAddTrackMenuAt = useCallback((clientX: number, clientY: number) => {
+        const menuW = 160;
+        const menuH = 130;
+        setAddTrackMenuPos({
+            x: Math.max(8, Math.min(clientX, window.innerWidth - menuW - 8)),
+            y: Math.max(8, Math.min(clientY, window.innerHeight - menuH - 8)),
+        });
+    }, []);
 
     useEffect(() => {
         if (!resizingPanel) return;
@@ -194,9 +496,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 setBinWidthPx(Math.min(640, Math.max(260, origin.startValue + deltaX)));
             } else if (origin.panel === 'timeline') {
                 const deltaY = e.clientY - origin.startY;
-                const maxH = Math.max(200, Math.round(window.innerHeight * 0.72));
+                const maxH = timelineMaxHeightRef.current;
+                const minH = timelineFloorHeightRef.current;
                 setTimelineHeightPx(
-                    Math.min(maxH, Math.max(170, origin.startValue - deltaY))
+                    Math.min(maxH, Math.max(minH, origin.startValue - deltaY))
                 );
             }
         };
@@ -353,17 +656,22 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                             probe.onerror = () => resolve();
                         });
                     } else if (asset.type === 'audio') {
-                        nextWaveforms[asset.id] = await extractWaveformPeaks(file, 72);
                         await new Promise<void>((resolve) => {
                             const aud = document.createElement('audio');
                             aud.src = url;
                             aud.preload = 'metadata';
                             aud.onloadedmetadata = () => {
-                                nextDurations[asset.id] = aud.duration || 0;
+                                const d = aud.duration;
+                                nextDurations[asset.id] = Number.isFinite(d) && d > 0 ? d : 0;
                                 resolve();
                             };
                             aud.onerror = () => resolve();
                         });
+                        try {
+                            nextWaveforms[asset.id] = await extractWaveformPeaks(file, 72);
+                        } catch {
+                            nextWaveforms[asset.id] = [];
+                        }
                     }
                 } catch {
                     // Ignore missing OPFS file
@@ -387,13 +695,28 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         };
     }, [project.id, project.assets]);
 
-    const totalDuration = useMemo(() => {
-        const maxEnd = liveClips.reduce(
-            (acc, c) => Math.max(acc, c.startSec + c.durationSec),
-            0
-        );
-        return Math.max(30, Math.ceil(maxEnd + 10));
-    }, [liveClips]);
+    // Measure the horizontal scrollbar height (0 when the lanes fit horizontally)
+    // so the auto-fit dock can compensate for it and avoid a phantom vertical bar.
+    useEffect(() => {
+        const el = tracksScrollRef.current;
+        if (!el) return;
+        const measure = () => {
+            const bar = el.offsetHeight - el.clientHeight;
+            const overflowingX = el.scrollWidth > el.clientWidth + 1;
+            const comp = overflowingX ? Math.max(0, Math.round(bar)) : 0;
+            setHScrollComp((prev) => (prev === comp ? prev : comp));
+        };
+        measure();
+        const raf = requestAnimationFrame(measure);
+        const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(measure) : null;
+        ro?.observe(el);
+        window.addEventListener('resize', measure);
+        return () => {
+            cancelAnimationFrame(raf);
+            ro?.disconnect();
+            window.removeEventListener('resize', measure);
+        };
+    }, [pixelsPerSec, totalDuration, timelineHeightPx, project.tracks.length, trackTotalHeight]);
 
     const selectedClip = useMemo(
         () => liveClips.find((c) => c.id === selectedClipId) ?? null,
@@ -465,6 +788,15 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         setStatus('Saved locally');
     }, [redoStack, onUpdateProject]);
 
+    const togglePlay = useCallback(() => {
+        setIsPlaying((p) => {
+            if (p) {
+                setPlayheadSec(Number(playheadRef.current.toFixed(3)));
+            }
+            return !p;
+        });
+    }, []);
+
     // Keyboard shortcuts
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
@@ -475,7 +807,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
             if (e.code === 'Space') {
                 e.preventDefault();
-                setIsPlaying((p) => !p);
+                togglePlay();
             } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedClipId) {
                 e.preventDefault();
                 const clip = liveClipsRef.current.find((c) => c.id === selectedClipId);
@@ -503,7 +835,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
 
         window.addEventListener('keydown', onKeyDown);
         return () => window.removeEventListener('keydown', onKeyDown);
-    }, [selectedClipId, commitClips, handleUndo, handleRedo]);
+    }, [selectedClipId, commitClips, handleUndo, handleRedo, togglePlay]);
 
     // ============================================================
     // Playhead scrubbing
@@ -519,7 +851,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 totalDuration,
                 Math.max(0, pxToSec(rawPx, pixelsPerSecRef.current))
             );
-            setPlayheadSec(Number(nextSec.toFixed(3)));
+            playheadRef.current = Number(nextSec.toFixed(3));
+            setPlayheadSec(playheadRef.current);
         },
         [totalDuration]
     );
@@ -820,7 +1153,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 const currentEnv = c.envelopes ?? createDefaultEnvelopes(c.volume, c.opacity);
 
                 const updatedPoints = envelopeDrag.initialPoints.map((pt) => {
-                    if (envelopeDrag.pointId && pt.id !== envelopeDrag.pointId) return pt;
+                    if (!envelopeDrag.pointId || pt.id !== envelopeDrag.pointId) return pt;
                     const clamped = Math.min(
                         envelopeDrag.maxValue,
                         Math.max(0, pt.value + deltaVal)
@@ -861,24 +1194,39 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     }, [envelopeDrag, recordSnapshotAndSave]);
 
     // ============================================================
-    // Playback timer loop
+    // Stable playback clock: updates playheadRef + DOM without 60fps React state
     // ============================================================
     useEffect(() => {
         if (!isPlaying) return;
         let lastTime = performance.now();
         let rafId = 0;
+        let uiAccum = 0;
 
         const tick = (now: number) => {
             const dt = (now - lastTime) / 1000;
             lastTime = now;
-            setPlayheadSec((prev) => {
-                const next = prev + dt;
-                if (next >= totalDuration) {
-                    setIsPlaying(false);
-                    return totalDuration;
+            const next = Math.min(totalDuration, playheadRef.current + dt);
+            playheadRef.current = next;
+
+            if (playheadLineRef.current) {
+                playheadLineRef.current.style.left = `${secToPx(next, pixelsPerSecRef.current)}px`;
+            }
+
+            drawCanvasAtTimeRef.current?.(next, true);
+
+            uiAccum += dt;
+            if (uiAccum >= 0.12 || next >= totalDuration) {
+                uiAccum = 0;
+                setPlayheadSec(Number(next.toFixed(3)));
+                if (timecodeRef.current) {
+                    timecodeRef.current.textContent = `${formatTime(next)} / ${formatTime(totalDuration)}`;
                 }
-                return next;
-            });
+            }
+
+            if (next >= totalDuration) {
+                setIsPlaying(false);
+                return;
+            }
             rafId = requestAnimationFrame(tick);
         };
 
@@ -940,207 +1288,222 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     }, [selectedClip, playheadSec, project.assets, canvasDims, liveClips]);
 
     // ============================================================
-    // Task 4 + 5: Canvas render & media playback drive effect
+    // Stable canvas render + media sync (playback-safe)
     // ============================================================
+    const renderCanvasAtTime = useCallback(
+        (timeSec: number, playing: boolean) => {
+            const canvas = canvasRef.current;
+            if (!canvas) return;
+            const ctx = canvas.getContext('2d');
+            if (!ctx) return;
+
+            const width = canvas.width;
+            const height = canvas.height;
+            ctx.fillStyle = '#070a0e';
+            ctx.fillRect(0, 0, width, height);
+
+            const trackMap = new Map(project.tracks.map((t) => [t.id, t]));
+            const assetMap = new Map(project.assets.map((a) => [a.id, a]));
+            const orderedTracks = [...project.tracks].reverse();
+
+            const activeClipByAsset = new Map<string, TimelineClip>();
+            for (const clip of liveClips) {
+                if (timeSec >= clip.startSec && timeSec <= clip.startSec + clip.durationSec) {
+                    const tr = trackMap.get(clip.trackId);
+                    if (tr?.muted) continue;
+                    if (!activeClipByAsset.has(clip.assetId)) {
+                        activeClipByAsset.set(clip.assetId, clip);
+                    }
+                }
+            }
+
+            for (const asset of project.assets) {
+                if (asset.type === 'video') {
+                    const vid = videoElsRef.current[asset.id];
+                    if (!vid) continue;
+                    const clip = activeClipByAsset.get(asset.id);
+                    if (playing) {
+                        if (clip) {
+                            const localTime = clip.inPointSec + (timeSec - clip.startSec);
+                            if (vid.paused) {
+                                if (Math.abs(vid.currentTime - localTime) > 0.05) {
+                                    vid.currentTime = localTime;
+                                }
+                                void vid.play().catch(() => { });
+                            } else if (Math.abs(vid.currentTime - localTime) > 0.35) {
+                                vid.currentTime = localTime;
+                            }
+                        } else if (!vid.paused) {
+                            vid.pause();
+                        }
+                    } else {
+                        if (clip) {
+                            const localTime = clip.inPointSec + (timeSec - clip.startSec);
+                            if (Math.abs(vid.currentTime - localTime) > 0.06) {
+                                vid.currentTime = localTime;
+                            }
+                        }
+                        if (!vid.paused) vid.pause();
+                    }
+                } else if (asset.type === 'audio') {
+                    const aud = audioElsRef.current[asset.id];
+                    if (!aud) continue;
+                    const clip = activeClipByAsset.get(asset.id);
+                    if (playing) {
+                        if (clip) {
+                            const localTime = clip.inPointSec + (timeSec - clip.startSec);
+                            const trackVol = trackVolumeMap[clip.trackId] ?? 1;
+                            aud.volume = Math.min(1, Math.max(0, clip.volume * trackVol));
+                            if (aud.paused) {
+                                if (Math.abs(aud.currentTime - localTime) > 0.05) {
+                                    aud.currentTime = localTime;
+                                }
+                                void aud.play().catch(() => { });
+                            } else if (Math.abs(aud.currentTime - localTime) > 0.35) {
+                                aud.currentTime = localTime;
+                            }
+                        } else if (!aud.paused) {
+                            aud.pause();
+                        }
+                    } else {
+                        if (clip) {
+                            const localTime = clip.inPointSec + (timeSec - clip.startSec);
+                            const trackVol = trackVolumeMap[clip.trackId] ?? 1;
+                            aud.volume = Math.min(1, Math.max(0, clip.volume * trackVol));
+                            if (Math.abs(aud.currentTime - localTime) > 0.06) {
+                                aud.currentTime = localTime;
+                            }
+                        }
+                        if (!aud.paused) aud.pause();
+                    }
+                }
+            }
+
+            let renderedAnyTimelineClip = false;
+
+            for (const track of orderedTracks) {
+                if (track.muted) continue;
+                const trackClips = liveClips.filter(
+                    (c) =>
+                        c.trackId === track.id &&
+                        timeSec >= c.startSec &&
+                        timeSec <= c.startSec + c.durationSec
+                );
+
+                for (const clip of trackClips) {
+                    const asset = assetMap.get(clip.assetId);
+                    if (!asset) continue;
+                    renderedAnyTimelineClip = true;
+
+                    const transitionCfg = clip.transition ?? DEFAULT_TRANSITION_CONFIG;
+                    const { opacity: effectiveOpacity, dipBlackAlpha } = computeEffectiveClipOpacity(
+                        clip.opacity,
+                        clip.startSec,
+                        clip.durationSec,
+                        timeSec,
+                        transitionCfg
+                    );
+
+                    if (asset.type === 'video') {
+                        const vid = videoElsRef.current[asset.id];
+                        if (vid && vid.readyState >= 2) {
+                            const rect = getClipStageRect(
+                                clip,
+                                vid.videoWidth || width,
+                                vid.videoHeight || height,
+                                width,
+                                height
+                            );
+                            ctx.save();
+                            ctx.globalAlpha = effectiveOpacity;
+                            ctx.drawImage(vid, rect.x, rect.y, rect.width, rect.height);
+                            ctx.restore();
+                        }
+                    } else if (asset.type === 'image') {
+                        const img = imgElsRef.current[asset.id];
+                        if (img && img.complete) {
+                            const rect = getClipStageRect(
+                                clip,
+                                img.naturalWidth || width,
+                                img.naturalHeight || height,
+                                width,
+                                height
+                            );
+                            ctx.save();
+                            ctx.globalAlpha = effectiveOpacity;
+                            ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height);
+                            ctx.restore();
+                        }
+                    }
+
+                    if (dipBlackAlpha > 0) {
+                        ctx.save();
+                        ctx.globalAlpha = dipBlackAlpha;
+                        ctx.fillStyle = '#000000';
+                        ctx.fillRect(0, 0, width, height);
+                        ctx.restore();
+                    }
+
+                    if (clip.label) {
+                        drawTextOverlayOnCanvas(
+                            ctx,
+                            clip.label,
+                            width,
+                            height,
+                            effectiveOpacity,
+                            clip.overlayStyle ?? DEFAULT_TEXT_OVERLAY_STYLE
+                        );
+                    }
+                }
+            }
+
+            if (!renderedAnyTimelineClip && previewAssetId) {
+                const previewAsset = assetMap.get(previewAssetId);
+                if (previewAsset?.type === 'image') {
+                    const img = imgElsRef.current[previewAsset.id];
+                    if (img?.complete) {
+                        const fit = Math.min(
+                            1,
+                            width / Math.max(1, img.naturalWidth || width),
+                            height / Math.max(1, img.naturalHeight || height)
+                        );
+                        const dw = (img.naturalWidth || width) * fit;
+                        const dh = (img.naturalHeight || height) * fit;
+                        ctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
+                    }
+                } else if (previewAsset?.type === 'video') {
+                    const vid = videoElsRef.current[previewAsset.id];
+                    if (vid && vid.readyState >= 2) {
+                        const fit = Math.min(
+                            1,
+                            width / Math.max(1, vid.videoWidth || width),
+                            height / Math.max(1, vid.videoHeight || height)
+                        );
+                        const dw = (vid.videoWidth || width) * fit;
+                        const dh = (vid.videoHeight || height) * fit;
+                        ctx.drawImage(vid, (width - dw) / 2, (height - dh) / 2, dw, dh);
+                    }
+                }
+            }
+        },
+        [
+            liveClips,
+            project.tracks,
+            project.assets,
+            previewAssetId,
+            canvasDims,
+            trackVolumeMap,
+        ]
+    );
+
+    drawCanvasAtTimeRef.current = renderCanvasAtTime;
+
     useEffect(() => {
-        // Task 5: scrub throttling — skip intermediate frames unless tick advanced
         if (isScrubbingPlayhead && renderTick === lastRenderedTickRef.current) {
             return;
         }
         lastRenderedTickRef.current = renderTick;
-
-        const canvas = canvasRef.current;
-        if (!canvas) return;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-
-        const width = canvas.width;
-        const height = canvas.height;
-        ctx.fillStyle = '#070a0e';
-        ctx.fillRect(0, 0, width, height);
-
-        const trackMap = new Map(project.tracks.map((t) => [t.id, t]));
-        const assetMap = new Map(project.assets.map((a) => [a.id, a]));
-        const orderedTracks = [...project.tracks].reverse();
-
-        // Find first active (unmuted) clip per asset at the current playhead
-        const activeClipByAsset = new Map<string, TimelineClip>();
-        for (const clip of liveClips) {
-            if (playheadSec >= clip.startSec && playheadSec <= clip.startSec + clip.durationSec) {
-                const tr = trackMap.get(clip.trackId);
-                if (tr?.muted) continue;
-                if (!activeClipByAsset.has(clip.assetId)) {
-                    activeClipByAsset.set(clip.assetId, clip);
-                }
-            }
-        }
-
-        // Task 4: drive hidden video/audio elements so playback actually advances frames
-        for (const asset of project.assets) {
-            if (asset.type === 'video') {
-                const vid = videoElsRef.current[asset.id];
-                if (!vid) continue;
-                const clip = activeClipByAsset.get(asset.id);
-
-                if (isPlaying) {
-                    if (clip) {
-                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
-                        if (Math.abs(vid.currentTime - localTime) > 0.05) {
-                            vid.currentTime = localTime;
-                        }
-                        if (vid.paused) void vid.play().catch(() => { });
-                    } else if (!vid.paused) {
-                        vid.pause();
-                    }
-                } else {
-                    if (clip) {
-                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
-                        if (Math.abs(vid.currentTime - localTime) > 0.08) {
-                            vid.currentTime = localTime;
-                        }
-                    }
-                    if (!vid.paused) vid.pause();
-                }
-            } else if (asset.type === 'audio') {
-                const aud = audioElsRef.current[asset.id];
-                if (!aud) continue;
-                const clip = activeClipByAsset.get(asset.id);
-
-                if (isPlaying) {
-                    if (clip) {
-                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
-                        aud.volume = Math.min(1, Math.max(0, clip.volume));
-                        if (Math.abs(aud.currentTime - localTime) > 0.05) {
-                            aud.currentTime = localTime;
-                        }
-                        if (aud.paused) void aud.play().catch(() => { });
-                    } else if (!aud.paused) {
-                        aud.pause();
-                    }
-                } else {
-                    if (clip) {
-                        const localTime = clip.inPointSec + (playheadSec - clip.startSec);
-                        aud.volume = Math.min(1, Math.max(0, clip.volume));
-                        if (Math.abs(aud.currentTime - localTime) > 0.08) {
-                            aud.currentTime = localTime;
-                        }
-                    }
-                    if (!aud.paused) aud.pause();
-                }
-            }
-        }
-
-        // Draw timeline clips
-        let renderedAnyTimelineClip = false;
-
-        for (const track of orderedTracks) {
-            if (track.muted) continue;
-            const trackClips = liveClips.filter(
-                (c) =>
-                    c.trackId === track.id &&
-                    playheadSec >= c.startSec &&
-                    playheadSec <= c.startSec + c.durationSec
-            );
-
-            for (const clip of trackClips) {
-                const asset = assetMap.get(clip.assetId);
-                if (!asset) continue;
-                renderedAnyTimelineClip = true;
-
-                const localTime = clip.inPointSec + (playheadSec - clip.startSec);
-                const transitionCfg = clip.transition ?? DEFAULT_TRANSITION_CONFIG;
-                const { opacity: effectiveOpacity, dipBlackAlpha } = computeEffectiveClipOpacity(
-                    clip.opacity,
-                    clip.startSec,
-                    clip.durationSec,
-                    playheadSec,
-                    transitionCfg
-                );
-
-                if (asset.type === 'video') {
-                    const vid = videoElsRef.current[asset.id];
-                    if (vid && vid.readyState >= 2) {
-                        if (!isPlaying && Math.abs(vid.currentTime - localTime) > 0.08) {
-                            vid.currentTime = localTime;
-                        }
-                        const rect = getClipStageRect(
-                            clip,
-                            vid.videoWidth || width,
-                            vid.videoHeight || height,
-                            width,
-                            height
-                        );
-                        ctx.save();
-                        ctx.globalAlpha = effectiveOpacity;
-                        ctx.drawImage(vid, rect.x, rect.y, rect.width, rect.height);
-                        ctx.restore();
-                    }
-                } else if (asset.type === 'image') {
-                    const img = imgElsRef.current[asset.id];
-                    if (img && img.complete) {
-                        const rect = getClipStageRect(
-                            clip,
-                            img.naturalWidth || width,
-                            img.naturalHeight || height,
-                            width,
-                            height
-                        );
-                        ctx.save();
-                        ctx.globalAlpha = effectiveOpacity;
-                        ctx.drawImage(img, rect.x, rect.y, rect.width, rect.height);
-                        ctx.restore();
-                    }
-                }
-
-                if (dipBlackAlpha > 0) {
-                    ctx.save();
-                    ctx.globalAlpha = dipBlackAlpha;
-                    ctx.fillStyle = '#000000';
-                    ctx.fillRect(0, 0, width, height);
-                    ctx.restore();
-                }
-
-                if (clip.label) {
-                    drawTextOverlayOnCanvas(
-                        ctx,
-                        clip.label,
-                        width,
-                        height,
-                        effectiveOpacity,
-                        clip.overlayStyle ?? DEFAULT_TEXT_OVERLAY_STYLE
-                    );
-                }
-            }
-        }
-
-        if (!renderedAnyTimelineClip && previewAssetId) {
-            const previewAsset = assetMap.get(previewAssetId);
-            if (previewAsset?.type === 'image') {
-                const img = imgElsRef.current[previewAsset.id];
-                if (img?.complete) {
-                    const fit = Math.min(
-                        1,
-                        width / Math.max(1, img.naturalWidth || width),
-                        height / Math.max(1, img.naturalHeight || height)
-                    );
-                    const dw = (img.naturalWidth || width) * fit;
-                    const dh = (img.naturalHeight || height) * fit;
-                    ctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
-                }
-            } else if (previewAsset?.type === 'video') {
-                const vid = videoElsRef.current[previewAsset.id];
-                if (vid && vid.readyState >= 2) {
-                    const fit = Math.min(
-                        1,
-                        width / Math.max(1, vid.videoWidth || width),
-                        height / Math.max(1, vid.videoHeight || height)
-                    );
-                    const dw = (vid.videoWidth || width) * fit;
-                    const dh = (vid.videoHeight || height) * fit;
-                    ctx.drawImage(vid, (width - dw) / 2, (height - dh) / 2, dw, dh);
-                }
-            }
-        }
+        renderCanvasAtTime(isPlaying ? playheadRef.current : playheadSec, isPlaying);
     }, [
         renderTick,
         playheadSec,
@@ -1151,6 +1514,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         project.assets,
         previewAssetId,
         canvasDims,
+        renderCanvasAtTime,
     ]);
 
     // ============================================================
@@ -1161,17 +1525,17 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             if (asset.type === 'image') return 5;
 
             const known = mediaDurations[asset.id];
-            if (known !== undefined && known > 0) {
-                return asset.type === 'audio' ? Math.min(30, known) : known;
+            if (known !== undefined && Number.isFinite(known) && known > 0) {
+                return Math.min(known, 6 * 3600);
             }
 
             const url = mediaUrls[asset.id];
             if (!url) return 8;
 
             const dur = await probeMediaDuration(url, asset.type);
-            if (dur > 0) {
+            if (Number.isFinite(dur) && dur > 0) {
                 setMediaDurations((prev) => ({ ...prev, [asset.id]: dur }));
-                return asset.type === 'audio' ? Math.min(30, dur) : dur;
+                return Math.min(dur, 6 * 3600);
             }
             return 8;
         },
@@ -1442,13 +1806,16 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         await recordSnapshotAndSave(beforeClips, afterClips);
     };
 
-    // Close the track menu if you click anywhere else
+    // Close menus if you click anywhere else
     useEffect(() => {
-        if (!openTrackMenuId) return;
-        const onDown = () => setOpenTrackMenuId(null);
+        if (!openTrackMenuId && !addTrackMenuOpen) return;
+        const onDown = () => {
+            setOpenTrackMenuId(null);
+            setAddTrackMenuOpen(false);
+        };
         window.addEventListener('mousedown', onDown);
         return () => window.removeEventListener('mousedown', onDown);
-    }, [openTrackMenuId]);
+    }, [openTrackMenuId, addTrackMenuOpen]);
 
     const handleToggleTrackFlag = async (
         trackId: string,
@@ -1460,9 +1827,21 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         await onUpdateProject({ ...project, tracks: nextTracks });
     };
 
-    const handleAddTrack = async () => {
-        const nextTracks = [...project.tracks, createNextTrack(project.tracks)];
+    const handleAddTrack = async (kind: 'video' | 'audio' | 'overlay' = 'video') => {
+        const base = createNextTrack(project.tracks);
+        const existingOfKind = project.tracks.filter((t) => t.kind === kind).length;
+        const defaultName =
+            kind === 'audio'
+                ? `Audio ${existingOfKind + 1}`
+                : kind === 'overlay'
+                    ? `Overlays ${existingOfKind + 1}`
+                    : `Video ${existingOfKind + 1}`;
+        const nextTracks = [
+            ...project.tracks,
+            { ...base, kind, name: defaultName, muted: false, locked: false },
+        ];
         await onUpdateProject({ ...project, tracks: nextTracks });
+        setAddTrackMenuOpen(false);
     };
 
     const handleMoveTrack = async (trackId: string, direction: -1 | 1) => {
@@ -1525,7 +1904,11 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         <div
             ref={editorLayoutRef}
             className="editor-layout"
-            style={{ gridTemplateRows: `50px 1fr 2px ${timelineHeightPx}px` }}
+            style={{
+                gridTemplateRows: `50px 1fr 2px ${timelineHeightPx}px`,
+                '--timeline-toolbar-h': `${measuredChrome.toolbar}px`,
+                '--timeline-ruler-h': `${measuredChrome.ruler}px`,
+            } as React.CSSProperties}
         >
             {/* Hidden media elements */}
             <div style={{ display: 'none' }}>
@@ -2107,6 +2490,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                         startY: e.clientY,
                         startValue: timelineHeightPx,
                     };
+                    userDockOverrideRef.current = true;
                     setResizingPanel('timeline');
                 }}
             />
@@ -2115,15 +2499,57 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 className="timeline-dock"
                 style={{ height: `${timelineHeightPx}px` }}
             >
-                <div className="timeline-toolbar">
+                <div ref={toolbarRef} className="timeline-toolbar">
                     <div className="timeline-toolbar-left">
-                        <button
-                            type="button"
-                            className="btn-secondary btn-sm"
-                            onClick={() => void handleAddTrack()}
-                        >
-                            <Icon name="plus" size={14} /> Track
-                        </button>
+                        <div className="add-track-wrap">
+                            <button
+                                type="button"
+                                className="btn-secondary btn-sm"
+                                onMouseDown={(e) => e.stopPropagation()}
+                                onClick={(e) => {
+                                    e.stopPropagation();
+                                    if (addTrackMenuOpen) {
+                                        setAddTrackMenuOpen(false);
+                                        return;
+                                    }
+                                    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                    openAddTrackMenuAt(rect.left, rect.bottom + 4);
+                                    setAddTrackMenuOpen(true);
+                                }}
+                            >
+                                <Icon name="plus" size={14} /> Track{' '}
+                                <span className={`add-track-caret ${addTrackMenuOpen ? 'open' : ''}`}>
+                                    <Icon name="chevron-down" size={12} />
+                                </span>
+                            </button>
+                            {addTrackMenuOpen && createPortal(
+                                <div
+                                    className="track-context-menu add-track-menu"
+                                    style={{ left: addTrackMenuPos.x, top: addTrackMenuPos.y }}
+                                    onMouseDown={(e) => e.stopPropagation()}
+                                >
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleAddTrack('video')}
+                                    >
+                                        <Icon name="play" size={14} /> Video track
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleAddTrack('audio')}
+                                    >
+                                        <Icon name="volume" size={14} /> Audio track
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => void handleAddTrack('overlay')}
+                                    >
+                                        <Icon name="sliders" size={14} /> Overlay track
+                                    </button>
+                                </div>,
+                                document.body
+                            )}
+                        </div>
                         <button
                             type="button"
                             className="btn-ghost btn-sm"
@@ -2161,13 +2587,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                     <div className="timeline-zoom-controls">
                         <button
                             className="btn-primary btn-sm"
-                            onClick={() => setIsPlaying((p) => !p)}
+                            onClick={togglePlay}
                         >
                             <Icon name={isPlaying ? 'pause' : 'play'} size={14} />{' '}
                             {isPlaying ? 'Pause' : 'Play'}
                         </button>
-                        <span className="timecode">
-                            {formatTime(playheadSec)} / {formatTime(totalDuration)}
+                        <span className="timecode" ref={timecodeRef}>
+                            {formatTime(isPlaying ? playheadRef.current : playheadSec)} / {formatTime(totalDuration)}
                         </span>
                         <button
                             type="button"
@@ -2207,7 +2633,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 {(() => {
                     const laneContentWidthPx = secToPx(totalDuration, pixelsPerSec);
                     return (
-                        <div className="timeline-body">
+                        <div
+                            className="timeline-body"
+                            style={{ ['--lane-content-w' as any]: `${laneContentWidthPx}px` }}
+                        >
                             <div
                                 className="timeline-headers-col"
                                 style={{ width: `${TRACK_HEADER_WIDTH}px`, flex: `0 0 ${TRACK_HEADER_WIDTH}px` }}
@@ -2223,16 +2652,25 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                         }
                                     }}
                                 >
+                                    <div
+                                        className="track-headers-content"
+                                        ref={headerContentRef}
+                                        style={{
+                                            transform: `translateY(${-headerOffsetYRef.current}px)`,
+                                            willChange: 'transform',
+                                        }}
+                                    >
                                     {project.tracks.map((track, trackIndex) => {
                                         const size = trackSize[track.id] ?? 'medium';
                                         const isMenuOpen = openTrackMenuId === track.id;
                                         const isEditingName = editingTrackNameId === track.id;
-                                        const rowH = size === 'small' ? '30px' : size === 'large' ? '96px' : '60px';
+                                        const rowH = `${getRowHeightPx(size)}px`;
 
                                         return (
                                             <div
                                                 key={track.id}
                                                 className="track-header"
+                                                data-kind={track.kind}
                                                 data-size={size}
                                                 style={{ '--row-h': rowH } as React.CSSProperties}
                                                 onContextMenu={(e) => {
@@ -2273,18 +2711,49 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                                 )}
 
                                                 <div className="track-actions">
-                                                    <button
-                                                        type="button"
-                                                        className={`track-icon-btn ${track.muted ? 'active-flag' : ''}`}
-                                                        title={track.muted ? 'Unmute' : 'Mute'}
-                                                        aria-label={track.muted ? 'Unmute track' : 'Mute track'}
-                                                        onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
-                                                    >
-                                                        <Icon
-                                                            name={track.muted ? 'volume-mute' : 'volume'}
-                                                            size={14}
-                                                        />
-                                                    </button>
+                                                    <input
+                                                        type="number"
+                                                        className="track-volume-input"
+                                                        title="Track volume (%)"
+                                                        min={0}
+                                                        max={100}
+                                                        step={1}
+                                                        value={Math.round(
+                                                            (track.muted ? 0 : trackVolumeMap[track.id] ?? 1) * 100
+                                                        )}
+                                                        onMouseDown={(e) => e.stopPropagation()}
+                                                        onChange={(e) => {
+                                                            const raw = e.target.value;
+                                                            if (raw === '') return;
+                                                            const pct = Math.min(
+                                                                100,
+                                                                Math.max(0, Math.round(Number(raw) || 0))
+                                                            );
+                                                            setTrackVolumeMap((prev) => ({
+                                                                ...prev,
+                                                                [track.id]: pct / 100,
+                                                            }));
+                                                            if (pct === 0 && !track.muted) {
+                                                                void handleToggleTrackFlag(track.id, 'muted');
+                                                            } else if (pct > 0 && track.muted) {
+                                                                void handleToggleTrackFlag(track.id, 'muted');
+                                                            }
+                                                        }}
+                                                    />
+                                                    {size === 'small' && (
+                                                        <button
+                                                            type="button"
+                                                            className={`track-icon-btn ${track.muted ? 'active-flag' : ''}`}
+                                                            title={track.muted ? 'Unmute' : 'Mute'}
+                                                            aria-label={track.muted ? 'Unmute track' : 'Mute track'}
+                                                            onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
+                                                        >
+                                                            <Icon
+                                                                name={track.muted ? 'volume-mute' : 'volume'}
+                                                                size={14}
+                                                            />
+                                                        </button>
+                                                    )}
                                                     <button
                                                         type="button"
                                                         className="track-icon-btn track-menu-btn"
@@ -2303,9 +2772,42 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                                         <Icon name="more-vertical" size={14} />
                                                     </button>
                                                 </div>
+
+                                                {size !== 'small' && (
+                                                    <div className="track-volume-row">
+                                                        <button
+                                                            type="button"
+                                                            className={`track-volume-btn ${track.muted ? 'active-flag' : ''}`}
+                                                            title={track.muted ? 'Unmute' : 'Mute'}
+                                                            aria-label={track.muted ? 'Unmute track' : 'Mute track'}
+                                                            onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
+                                                        >
+                                                            <Icon
+                                                                name={track.muted ? 'volume-mute' : 'volume'}
+                                                                size={14}
+                                                            />
+                                                        </button>
+                                                        <input
+                                                            type="range"
+                                                            min="0"
+                                                            max="1"
+                                                            step="0.01"
+                                                            value={track.muted ? 0 : trackVolumeMap[track.id] ?? 1}
+                                                            aria-label={`${track.name} volume`}
+                                                            onChange={(e) => {
+                                                                const v = Number(e.target.value);
+                                                                setTrackVolumeMap((prev) => ({ ...prev, [track.id]: v }));
+                                                                if ((v === 0) !== track.muted) {
+                                                                    void handleToggleTrackFlag(track.id, 'muted');
+                                                                }
+                                                            }}
+                                                        />
+                                                    </div>
+                                                )}
                                             </div>
                                         );
                                     })}
+                                    </div>
                                 </div>
                             </div>
 
@@ -2319,8 +2821,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                     }
                                 }}
                                 onScroll={(e) => {
-                                    if (headerScrollRef.current) {
-                                        headerScrollRef.current.scrollTop = e.currentTarget.scrollTop;
+                                    const y = e.currentTarget.scrollTop;
+                                    headerOffsetYRef.current = y;
+                                    if (headerContentRef.current) {
+                                        headerContentRef.current.style.transform = `translateY(${-y}px)`;
                                     }
                                 }}
                             >
@@ -2359,6 +2863,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                         })()}
                                     </div>
                                     <div
+                                        ref={playheadLineRef}
                                         className="playhead-line"
                                         style={{ left: `${secToPx(playheadSec, pixelsPerSec)}px` }}
                                     >
@@ -2367,14 +2872,17 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                 </div>
 
                                 <div
+                                    ref={lanesContainerRef}
                                     className="timeline-lanes"
-                                    style={{ width: '100%', minWidth: `${laneContentWidthPx}px` }}
+                                    style={{
+                                        width: '100%',
+                                        minWidth: `${laneContentWidthPx}px`,
+                                    } as React.CSSProperties}
                                 >
                                     {project.tracks.map((track) => {
                                         const trackClips = liveClips.filter((c) => c.trackId === track.id);
                                         const rowSize = trackSize[track.id] ?? 'medium';
-                                        const rowH =
-                                            rowSize === 'small' ? '30px' : rowSize === 'large' ? '96px' : '60px';
+                                        const rowH = `${getRowHeightPx(rowSize)}px`;
                                         return (
                                             <div
                                                 key={track.id}
@@ -2399,8 +2907,14 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                                             asset?.type === 'video'
                                                                 ? filmstripMap[asset.id] ?? []
                                                                 : [];
-                                                        const peaks =
+                                                        const rawPeaks =
                                                             showAudioSound && asset ? waveformMap[asset.id] ?? [] : [];
+                                                        const peaks =
+                                                            rawPeaks.length > 0
+                                                                ? rawPeaks
+                                                                : asset?.type === 'audio'
+                                                                    ? [0.35, 0.55, 0.42, 0.75, 0.48, 0.65, 0.38, 0.58, 0.44, 0.7]
+                                                                    : [];
                                                         const isAudioOnly = asset?.type === 'audio';
 
                                                         const activeEnvMode: 'audio' | 'opacity' | null = showAudioLevel
@@ -2444,6 +2958,67 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                                             return Number((valueRatio * maxEnvValue).toFixed(2));
                                                         };
 
+                                                        const rowHeightPx = getRowHeightPx(rowSize);
+                                                        const clipWidthPx = Math.max(
+                                                            36,
+                                                            secToPx(clip.durationSec, pixelsPerSec)
+                                                        );
+                                                        const filmstripHeightPx =
+                                                            rowSize === 'large'
+                                                                ? (rowHeightPx - 8) * 0.5
+                                                                : rowSize === 'small'
+                                                                    ? 0
+                                                                    : (rowHeightPx - 8) * 0.55;
+                                                        const tileW = Math.max(
+                                                            32,
+                                                            Math.round(filmstripHeightPx * (16 / 9))
+                                                        );
+                                                        const tileCount = Math.max(
+                                                            1,
+                                                            Math.ceil(clipWidthPx / Math.max(1, tileW))
+                                                        );
+                                                        const filmstripTiles: Array<{ key: string; src: string }> = [];
+                                                        if (rowSize !== 'small') {
+                                                            if (asset?.type === 'video' && frames.length > 0) {
+                                                                for (let ti = 0; ti < tileCount; ti++) {
+                                                                    const idx =
+                                                                        tileCount === 1
+                                                                            ? 0
+                                                                            : Math.min(
+                                                                                frames.length - 1,
+                                                                                Math.floor(
+                                                                                    (ti / (tileCount - 1)) *
+                                                                                    (frames.length - 1)
+                                                                                )
+                                                                            );
+                                                                    filmstripTiles.push({
+                                                                        key: `${clip.id}-f-${ti}`,
+                                                                        src: frames[idx],
+                                                                    });
+                                                                }
+                                                            } else if (asset?.type === 'image' && mediaUrls[asset.id]) {
+                                                                for (let ti = 0; ti < tileCount; ti++) {
+                                                                    filmstripTiles.push({
+                                                                        key: `${clip.id}-img-${ti}`,
+                                                                        src: mediaUrls[asset.id],
+                                                                    });
+                                                                }
+                                                            }
+                                                        }
+
+                                                        const labelText = clip.label || asset?.name || 'Clip';
+                                                        const approxLabelWidth = Math.max(
+                                                            70,
+                                                            labelText.length * 7.5 + 24
+                                                        );
+                                                        const labelRepeatCount = Math.max(
+                                                            1,
+                                                            Math.min(
+                                                                60,
+                                                                Math.ceil(clipWidthPx / approxLabelWidth) + 1
+                                                            )
+                                                        );
+
                                                         return (
                                                             <div
                                                                 key={clip.id}
@@ -2472,15 +3047,19 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                                                     setDraggingClipId(clip.id);
                                                                 }}
                                                             >
-                                                                {/* Filmstrip (video) */}
-                                                                {asset?.type === 'video' && frames.length > 0 && (
+                                                                {/* Filmstrip (video / image) */}
+                                                                {filmstripTiles.length > 0 && (
                                                                     <div className="clip-filmstrip">
-                                                                        {frames.map((frameUrl, idx) => (
+                                                                        {filmstripTiles.map((tile) => (
                                                                             <img
-                                                                                key={`${clip.id}-f-${idx}`}
-                                                                                src={frameUrl}
+                                                                                key={tile.key}
+                                                                                src={tile.src}
                                                                                 alt=""
                                                                                 draggable={false}
+                                                                                style={{
+                                                                                    width: `${tileW}px`,
+                                                                                    height: '100%',
+                                                                                }}
                                                                             />
                                                                         ))}
                                                                     </div>
@@ -2501,174 +3080,120 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                                                 )}
 
                                                                 {/* Label */}
-                                                                <span className="clip-hover-label">
-                                                                    {clip.label || asset?.name || 'Clip'}
-                                                                </span>
+                                                                <div className="clip-label-strip">
+                                                                    {Array.from({ length: labelRepeatCount }).map((_, idx) => (
+                                                                        <span
+                                                                            key={`${clip.id}-lbl-${idx}`}
+                                                                            className="clip-label-repeat"
+                                                                        >
+                                                                            {labelText}
+                                                                        </span>
+                                                                    ))}
+                                                                </div>
 
-                                                                {/* Envelope SVG (unchanged from 3A) */}
+                                                                {/* Smooth envelope (WeVideo style) */}
                                                                 {activeEnvMode && (
                                                                     <svg
                                                                         className="clip-envelope-svg"
                                                                         viewBox="0 0 100 100"
                                                                         preserveAspectRatio="none"
-                                                                        onClick={(e) => {
-                                                                            if (track.locked) return;
-                                                                            e.stopPropagation();
-                                                                            const rect =
-                                                                                e.currentTarget.getBoundingClientRect();
-                                                                            const timeRatio = Number(
-                                                                                Math.min(
-                                                                                    1,
-                                                                                    Math.max(
-                                                                                        0,
-                                                                                        (e.clientX - rect.left) /
-                                                                                        Math.max(1, rect.width)
-                                                                                    )
-                                                                                ).toFixed(3)
-                                                                            );
-                                                                            const clickedVal = fromSvgClientY(
-                                                                                e.clientY,
-                                                                                rect
-                                                                            );
-
-                                                                            const newPoint = {
-                                                                                id: `${activeEnvMode[0]}-${crypto
-                                                                                    .randomUUID()
-                                                                                    .slice(0, 6)}`,
-                                                                                timeRatio,
-                                                                                value: clickedVal,
-                                                                            };
-
-                                                                            const beforeClips = liveClipsRef.current;
-                                                                            const afterClips = beforeClips.map((c) => {
-                                                                                if (c.id !== clip.id) return c;
-                                                                                const baseEnv =
-                                                                                    c.envelopes ??
-                                                                                    createDefaultEnvelopes(
-                                                                                        c.volume,
-                                                                                        c.opacity
-                                                                                    );
-                                                                                const nextPts =
-                                                                                    activeEnvMode === 'audio'
-                                                                                        ? [...baseEnv.audioPoints, newPoint]
-                                                                                        : [...baseEnv.opacityPoints, newPoint];
-                                                                                return {
-                                                                                    ...c,
-                                                                                    envelopes:
-                                                                                        activeEnvMode === 'audio'
-                                                                                            ? { ...baseEnv, audioPoints: nextPts }
-                                                                                            : { ...baseEnv, opacityPoints: nextPts },
-                                                                                };
-                                                                            });
-
-                                                                            void recordSnapshotAndSave(
-                                                                                beforeClips,
-                                                                                afterClips
-                                                                            );
-                                                                        }}
                                                                     >
-                                                                        <polyline
-                                                                            fill="none"
-                                                                            stroke={
-                                                                                activeEnvMode === 'audio'
-                                                                                    ? '#38bdf8'
-                                                                                    : '#facc15'
-                                                                            }
-                                                                            strokeWidth="2.5"
-                                                                            vectorEffect="non-scaling-stroke"
-                                                                            points={points
-                                                                                .map(
-                                                                                    (p) =>
-                                                                                        `${(p.timeRatio * 100).toFixed(2)},${toSvgY(p.value).toFixed(2)}`
-                                                                                )
-                                                                                .join(' ')}
+                                                                        <path
+                                                                            className="env-curve"
+                                                                            d={buildSmoothEnvelopePath(points, maxEnvValue)}
+                                                                            stroke={activeEnvMode === 'audio' ? '#38bdf8' : '#22c55e'}
                                                                         />
-
-                                                                        {points.slice(0, -1).map((p1, idx) => {
-                                                                            const p2 = points[idx + 1];
-                                                                            return (
-                                                                                <line
-                                                                                    key={`seg-${p1.id}-${p2.id}`}
-                                                                                    x1={(p1.timeRatio * 100).toFixed(2)}
-                                                                                    y1={toSvgY(p1.value).toFixed(2)}
-                                                                                    x2={(p2.timeRatio * 100).toFixed(2)}
-                                                                                    y2={toSvgY(p2.value).toFixed(2)}
-                                                                                    stroke="transparent"
-                                                                                    strokeWidth="10"
-                                                                                    vectorEffect="non-scaling-stroke"
-                                                                                    style={{
-                                                                                        cursor: track.locked
-                                                                                            ? 'default'
-                                                                                            : 'ns-resize',
-                                                                                    }}
+                                                                        <path
+                                                                            className="env-hit-line"
+                                                                            d={buildSmoothEnvelopePath(points, maxEnvValue)}
+                                                                            onClick={(e) => {
+                                                                                if (track.locked) return;
+                                                                                e.stopPropagation();
+                                                                                const svg = e.currentTarget.ownerSVGElement;
+                                                                                if (!svg) return;
+                                                                                const rect = svg.getBoundingClientRect();
+                                                                                const timeRatio = Number(
+                                                                                    Math.min(1, Math.max(0, (e.clientX - rect.left) / Math.max(1, rect.width))).toFixed(3)
+                                                                                );
+                                                                                const val = fromSvgClientY(e.clientY, rect);
+                                                                                const newPoint = {
+                                                                                    id: `${activeEnvMode[0]}-${crypto.randomUUID().slice(0, 6)}`,
+                                                                                    timeRatio,
+                                                                                    value: val,
+                                                                                };
+                                                                                const beforeClips = liveClipsRef.current;
+                                                                                const afterClips = beforeClips.map((c) => {
+                                                                                    if (c.id !== clip.id) return c;
+                                                                                    const baseEnv = c.envelopes ?? createDefaultEnvelopes(c.volume, c.opacity);
+                                                                                    const nextPts =
+                                                                                        activeEnvMode === 'audio'
+                                                                                            ? [...baseEnv.audioPoints, newPoint]
+                                                                                            : [...baseEnv.opacityPoints, newPoint];
+                                                                                    return {
+                                                                                        ...c,
+                                                                                        envelopes:
+                                                                                            activeEnvMode === 'audio'
+                                                                                                ? { ...baseEnv, audioPoints: nextPts }
+                                                                                                : { ...baseEnv, opacityPoints: nextPts },
+                                                                                    };
+                                                                                });
+                                                                                void recordSnapshotAndSave(beforeClips, afterClips);
+                                                                            }}
+                                                                        />
+                                                                        {points.map((pt) => (
+                                                                            <g key={pt.id}>
+                                                                                <circle
+                                                                                    className="env-dot-hit"
+                                                                                    cx={(pt.timeRatio * 100).toFixed(2)}
+                                                                                    cy={toSvgY(pt.value).toFixed(2)}
+                                                                                    r="11"
                                                                                     onMouseDown={(e) => {
-                                                                                        if (
-                                                                                            track.locked ||
-                                                                                            e.button !== 0
-                                                                                        )
-                                                                                            return;
+                                                                                        if (track.locked || e.button !== 0) return;
                                                                                         e.stopPropagation();
-                                                                                        gestureStartClipsRef.current =
-                                                                                            liveClipsRef.current;
+                                                                                        gestureStartClipsRef.current = liveClipsRef.current;
                                                                                         setEnvelopeDrag({
                                                                                             clipId: clip.id,
                                                                                             mode: activeEnvMode,
-                                                                                            pointId: null,
+                                                                                            pointId: pt.id,
                                                                                             startClientY: e.clientY,
-                                                                                            initialPoints: points.map(
-                                                                                                (pt) => ({
-                                                                                                    ...pt,
-                                                                                                })
-                                                                                            ),
+                                                                                            initialPoints: points.map((p) => ({ ...p })),
                                                                                             maxValue: maxEnvValue,
                                                                                         });
                                                                                     }}
+                                                                                    onDoubleClick={(e) => {
+                                                                                        if (track.locked) return;
+                                                                                        e.stopPropagation();
+                                                                                        if (points.length <= 2) return;
+                                                                                        const beforeClips = liveClipsRef.current;
+                                                                                        const afterClips = beforeClips.map((c) => {
+                                                                                            if (c.id !== clip.id) return c;
+                                                                                            const baseEnv = c.envelopes ?? createDefaultEnvelopes(c.volume, c.opacity);
+                                                                                            const nextPts =
+                                                                                                activeEnvMode === 'audio'
+                                                                                                    ? baseEnv.audioPoints.filter((p) => p.id !== pt.id)
+                                                                                                    : baseEnv.opacityPoints.filter((p) => p.id !== pt.id);
+                                                                                            return {
+                                                                                                ...c,
+                                                                                                envelopes:
+                                                                                                    activeEnvMode === 'audio'
+                                                                                                        ? { ...baseEnv, audioPoints: nextPts }
+                                                                                                        : { ...baseEnv, opacityPoints: nextPts },
+                                                                                            };
+                                                                                        });
+                                                                                        void recordSnapshotAndSave(beforeClips, afterClips);
+                                                                                    }}
                                                                                 />
-                                                                            );
-                                                                        })}
-
-                                                                        {points.map((pt) => (
-                                                                            <circle
-                                                                                key={pt.id}
-                                                                                cx={(pt.timeRatio * 100).toFixed(2)}
-                                                                                cy={toSvgY(pt.value).toFixed(2)}
-                                                                                r="4"
-                                                                                fill="#ffffff"
-                                                                                stroke={
-                                                                                    activeEnvMode === 'audio'
-                                                                                        ? '#0284c7'
-                                                                                        : '#ca8a04'
-                                                                                }
-                                                                                strokeWidth="2"
-                                                                                vectorEffect="non-scaling-stroke"
-                                                                                style={{
-                                                                                    cursor: track.locked
-                                                                                        ? 'default'
-                                                                                        : 'ns-resize',
-                                                                                }}
-                                                                                onMouseDown={(e) => {
-                                                                                    if (
-                                                                                        track.locked ||
-                                                                                        e.button !== 0
-                                                                                    )
-                                                                                        return;
-                                                                                    e.stopPropagation();
-                                                                                    gestureStartClipsRef.current =
-                                                                                        liveClipsRef.current;
-                                                                                    setEnvelopeDrag({
-                                                                                        clipId: clip.id,
-                                                                                        mode: activeEnvMode,
-                                                                                        pointId: pt.id,
-                                                                                        startClientY: e.clientY,
-                                                                                        initialPoints: points.map(
-                                                                                            (p) => ({
-                                                                                                ...p,
-                                                                                            })
-                                                                                        ),
-                                                                                        maxValue: maxEnvValue,
-                                                                                    });
-                                                                                }}
-                                                                            />
+                                                                                <circle
+                                                                                    className="env-dot"
+                                                                                    cx={(pt.timeRatio * 100).toFixed(2)}
+                                                                                    cy={toSvgY(pt.value).toFixed(2)}
+                                                                                    r="4.5"
+                                                                                    fill="#ffffff"
+                                                                                    stroke={activeEnvMode === 'audio' ? '#38bdf8' : '#22c55e'}
+                                                                                    strokeWidth="2.5"
+                                                                                    vectorEffect="non-scaling-stroke"
+                                                                                />
+                                                                            </g>
                                                                         ))}
                                                                     </svg>
                                                                 )}
@@ -2709,7 +3234,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                     const trackIndex = project.tracks.findIndex((t) => t.id === track.id);
                     const size = trackSize[track.id] ?? 'medium';
 
-                    return (
+                    return createPortal(
                         <div
                             className="track-menu track-context-menu"
                             style={{ left: trackMenuPos.x, top: trackMenuPos.y }}
@@ -2814,7 +3339,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                             >
                                 Delete track
                             </button>
-                        </div>
+                        </div>,
+                        document.body
                     );
                 })()}
             </footer>

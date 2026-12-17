@@ -328,7 +328,7 @@ input[type="color"] {
   position: relative;
 }
 
-.editor-layout > .editor-topbar {
+.editor-layout>.editor-topbar {
   z-index: 35;
 }
 
@@ -597,14 +597,53 @@ input[type="color"] {
   border-radius: 2px;
 }
 
-.handle-nw { top: -5px; left: -5px; cursor: nwse-resize; }
-.handle-ne { top: -5px; right: -5px; cursor: nesw-resize; }
-.handle-sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
-.handle-se { bottom: -5px; right: -5px; cursor: nwse-resize; }
-.handle-n  { top: -5px; left: calc(50% - 4.5px); cursor: ns-resize; }
-.handle-s  { bottom: -5px; left: calc(50% - 4.5px); cursor: ns-resize; }
-.handle-e  { right: -5px; top: calc(50% - 4.5px); cursor: ew-resize; }
-.handle-w  { left: -5px; top: calc(50% - 4.5px); cursor: ew-resize; }
+.handle-nw {
+  top: -5px;
+  left: -5px;
+  cursor: nwse-resize;
+}
+
+.handle-ne {
+  top: -5px;
+  right: -5px;
+  cursor: nesw-resize;
+}
+
+.handle-sw {
+  bottom: -5px;
+  left: -5px;
+  cursor: nesw-resize;
+}
+
+.handle-se {
+  bottom: -5px;
+  right: -5px;
+  cursor: nwse-resize;
+}
+
+.handle-n {
+  top: -5px;
+  left: calc(50% - 4.5px);
+  cursor: ns-resize;
+}
+
+.handle-s {
+  bottom: -5px;
+  left: calc(50% - 4.5px);
+  cursor: ns-resize;
+}
+
+.handle-e {
+  right: -5px;
+  top: calc(50% - 4.5px);
+  cursor: ew-resize;
+}
+
+.handle-w {
+  left: -5px;
+  top: calc(50% - 4.5px);
+  cursor: ew-resize;
+}
 
 .transport-bar {
   width: 100%;
@@ -666,18 +705,39 @@ input[type="color"] {
 
 /* Per-track height variants — apply to BOTH headers and lanes */
 .timeline-track-row[data-size="small"],
-.timeline-headers-col .track-header[data-size="small"]  { --track-row-h: 30px; }
+.timeline-headers-col .track-header[data-size="small"] {
+  --track-row-h: 30px;
+}
+
 .timeline-track-row[data-size="medium"],
-.timeline-headers-col .track-header[data-size="medium"] { --track-row-h: 46px; }
+.timeline-headers-col .track-header[data-size="medium"] {
+  --track-row-h: 46px;
+}
+
 .timeline-track-row[data-size="large"],
-.timeline-headers-col .track-header[data-size="large"]  { --track-row-h: 72px; }
+.timeline-headers-col .track-header[data-size="large"] {
+  --track-row-h: 72px;
+}
 
-.timeline-track-row  { height: var(--track-row-h, 46px); }
-.timeline-headers-col .track-header { height: var(--track-row-h, 46px); }
+.timeline-track-row {
+  height: var(--track-row-h, 46px);
+}
 
-.timeline-dock[data-track-size="small"]  { --track-h: 30px; }
-.timeline-dock[data-track-size="medium"] { --track-h: 46px; }
-.timeline-dock[data-track-size="large"]  { --track-h: 72px; }
+.timeline-headers-col .track-header {
+  height: var(--track-row-h, 46px);
+}
+
+.timeline-dock[data-track-size="small"] {
+  --track-h: 30px;
+}
+
+.timeline-dock[data-track-size="medium"] {
+  --track-h: 46px;
+}
+
+.timeline-dock[data-track-size="large"] {
+  --track-h: 72px;
+}
 
 .timeline-toolbar {
   display: flex;
@@ -731,7 +791,9 @@ input[type="color"] {
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
-  border-right: 1px solid #3c4a60;
+  /* thin white separator between headers and lanes */
+  border-right: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 1px 0 0 rgba(255, 255, 255, 0.06);
   position: relative;
   z-index: 30;
 }
@@ -742,7 +804,7 @@ input[type="color"] {
   margin: 0;
   padding: 0;
   background: var(--bg-elevated);
-  border-bottom: 1px solid #3c4a60;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
 }
 
 .track-headers-scroll {
@@ -801,7 +863,8 @@ input[type="color"] {
   margin: 0;
   padding: 0;
   background: var(--bg-elevated);
-  border-bottom: 1px solid #3c4a60;
+  /* thin white separator between ruler and tracks */
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22);
   font-size: 0.72rem;
   font-variant-numeric: tabular-nums;
   color: #c8d4e3;
@@ -826,6 +889,9 @@ input[type="color"] {
   position: relative;
   flex: 1;
   height: 100%;
+  box-sizing: border-box;
+  /* keep the tick baseline on the separator, not on the border-box edge */
+  padding-bottom: 0;
 }
 
 .ruler-tick {
@@ -837,6 +903,8 @@ input[type="color"] {
   flex-direction: column;
   justify-content: flex-end;
   align-items: flex-start;
+  /* ticks are perpendicular to the horizontal separator and meet it */
+  pointer-events: none;
 }
 
 .ruler-tick span {
@@ -1098,7 +1166,10 @@ input[type="color"] {
   padding: 2px 8px;
   gap: 0;
 }
-.track-header[data-size="small"] .track-header-volume { display: none; }
+
+.track-header[data-size="small"] .track-header-volume {
+  display: none;
+}
 
 .track-header-top {
   display: flex;
@@ -1228,33 +1299,56 @@ input[type="color"] {
    ============================================================ */
 
 /* --- Task 1: prevent browser text/image selection --- */
-html, body, #root {
+html,
+body,
+#root {
   user-select: none;
   -webkit-user-select: none;
 }
-input, textarea, [contenteditable="true"] {
+
+input,
+textarea,
+[contenteditable="true"] {
   user-select: text;
   -webkit-user-select: text;
 }
-.bin-tile { -webkit-user-drag: none; }
+
+.bin-tile {
+  -webkit-user-drag: none;
+}
 
 /* --- Task 9 / 6: per-track size cascade (row + header read same var) --- */
 .timeline-dock .track-header,
 .timeline-dock .timeline-track-row {
   height: var(--row-h, 60px);
+  flex: 0 0 var(--row-h, 60px);
 }
 
 /* --- Task 9: track header grid layout --- */
 .timeline-dock .track-header {
   display: grid;
   grid-template-columns: 1fr auto;
-  grid-template-rows: 1fr;
+  grid-template-rows: auto auto;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 4px 6px;
+  padding: 4px 10px;
   height: var(--row-h, 60px);
   position: relative;
+  border-bottom: 1px solid rgba(51, 65, 85, 0.35);
 }
+
+.timeline-dock .track-header[data-kind="audio"] .track-name {
+  color: #38bdf8;
+}
+
+.timeline-dock .track-header[data-kind="video"] .track-name {
+  color: #c084fc;
+}
+
+.timeline-dock .track-header[data-kind="overlay"] .track-name {
+  color: #fbbf24;
+}
+
 .timeline-dock .track-header .track-name {
   grid-column: 1;
   grid-row: 1;
@@ -1266,6 +1360,7 @@ input, textarea, [contenteditable="true"] {
   font-weight: 600;
   cursor: pointer;
 }
+
 .timeline-dock .track-header .track-actions {
   grid-column: 2;
   grid-row: 1;
@@ -1273,6 +1368,7 @@ input, textarea, [contenteditable="true"] {
   gap: 2px;
   align-items: center;
 }
+
 .timeline-dock .track-icon-btn {
   width: 22px;
   height: 22px;
@@ -1282,19 +1378,23 @@ input, textarea, [contenteditable="true"] {
   border-radius: 4px;
   color: var(--text-secondary);
 }
+
 .timeline-dock .track-icon-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
+
 .timeline-dock .track-icon-btn.active-flag {
   color: var(--danger);
 }
+
 .timeline-dock .track-mute-row {
   grid-column: 1 / -1;
   grid-row: 2;
   display: flex;
   align-items: center;
 }
+
 .timeline-dock .track-mute-btn {
   width: 24px;
   height: 24px;
@@ -1307,11 +1407,15 @@ input, textarea, [contenteditable="true"] {
   align-items: center;
   justify-content: center;
 }
+
 .timeline-dock .track-mute-btn:hover {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
-.timeline-dock .track-mute-btn.active-flag { color: var(--danger); }
+
+.timeline-dock .track-mute-btn.active-flag {
+  color: var(--danger);
+}
 
 /* Small: single-row compact header; hide row 2 */
 .timeline-dock .track-header[data-size="small"] {
@@ -1319,9 +1423,48 @@ input, textarea, [contenteditable="true"] {
   gap: 4px;
   grid-template-rows: 1fr;
 }
-.timeline-dock .track-mute-row,
-.timeline-dock .track-mute-btn {
-  display: none !important;
+
+.timeline-dock .track-header[data-size="small"] .track-volume-row {
+  display: none;
+}
+
+.timeline-dock .track-volume-row {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.timeline-dock .track-volume-row input[type="range"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.timeline-dock .track-volume-btn {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  border-radius: 4px;
+  color: var(--text-secondary);
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.timeline-dock .track-volume-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.timeline-dock .track-volume-btn.active-flag {
+  color: var(--danger);
 }
 
 /* --- Task 6: WeVideo-style clips --- */
@@ -1336,10 +1479,12 @@ input, textarea, [contenteditable="true"] {
   cursor: pointer;
   display: block;
 }
+
 .timeline-dock .timeline-clip.selected {
   border: 2px solid #a855f7;
   box-shadow: 0 0 0 1px rgba(168, 85, 247, 0.35);
 }
+
 .timeline-dock .timeline-clip.selected::after {
   content: '';
   position: absolute;
@@ -1352,7 +1497,9 @@ input, textarea, [contenteditable="true"] {
 /* Filmstrip (top 55%) */
 .timeline-dock .clip-filmstrip {
   position: absolute;
-  top: 0; left: 0; right: 0;
+  top: 0;
+  left: 0;
+  right: 0;
   height: 55%;
   display: flex;
   width: 100%;
@@ -1360,10 +1507,9 @@ input, textarea, [contenteditable="true"] {
   background: #3a3f4a;
   z-index: 0;
 }
+
 .timeline-dock .clip-filmstrip img {
-  flex: 1 1 0;
-  min-width: 0;
-  width: 0;
+  flex: 0 0 auto;
   height: 100%;
   object-fit: cover;
   pointer-events: none;
@@ -1374,51 +1520,110 @@ input, textarea, [contenteditable="true"] {
 /* Waveform (bottom 35%) */
 .timeline-dock .clip-waveform {
   position: absolute;
-  left: 0; right: 0; bottom: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   height: 35%;
   padding: 0;
   background: rgba(18, 22, 29, 0.55);
   overflow: hidden;
   z-index: 0;
 }
+
 .timeline-dock .clip-waveform-svg {
   display: block;
   width: 100%;
   height: 100%;
 }
+
 .timeline-dock .clip-waveform-svg path {
   fill: rgba(152, 166, 184, 0.62);
 }
 
-/* Hover-only clip filename */
-.timeline-dock .clip-hover-label {
+.timeline-dock .clip-envelope-svg {
   position: absolute;
-  top: 4px; left: 6px; right: 6px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.timeline-dock .clip-envelope-svg .env-curve {
+  fill: none;
+  stroke-width: 2.2;
+  vector-effect: non-scaling-stroke;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.7));
+}
+
+.timeline-dock .clip-envelope-svg .env-hit-line {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 14;
+  vector-effect: non-scaling-stroke;
+  pointer-events: stroke;
+  cursor: crosshair;
+}
+
+.timeline-dock .clip-envelope-svg .env-dot-hit {
+  fill: transparent;
+  pointer-events: all;
+  cursor: ns-resize;
+}
+
+.timeline-dock .clip-envelope-svg .env-dot {
+  pointer-events: none;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.8));
+}
+
+/* Repeated clip filename strip */
+.timeline-dock .clip-label-strip {
+  position: absolute;
+  top: 4px;
+  left: 6px;
+  right: 6px;
   z-index: 4;
+  display: flex;
+  gap: 12px;
+  overflow: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+.timeline-dock .timeline-clip:hover .clip-label-strip {
+  opacity: 1;
+}
+.timeline-dock .clip-label-repeat {
+  flex: 0 0 auto;
   padding: 1px 5px;
   border-radius: 3px;
-  background: rgba(7, 10, 14, 0.78);
+  background: rgba(7, 10, 14, 0.8);
   color: #eef2f7;
   font-size: 0.7rem;
   font-weight: 600;
   line-height: 1.3;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-.timeline-dock .timeline-clip:hover .clip-hover-label {
-  opacity: 1;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.85);
 }
 
 /* Per-track size variants */
-.timeline-dock .timeline-track-row[data-size="small"] .clip-filmstrip { display: none; }
-.timeline-dock .timeline-track-row[data-size="small"] .clip-waveform { height: 40%; }
-.timeline-dock .timeline-track-row[data-size="small"] .clip-label-text { font-size: 0.65rem; }
+.timeline-dock .timeline-track-row[data-size="small"] .clip-filmstrip {
+  display: none;
+}
 
-.timeline-dock .timeline-track-row[data-size="large"] .clip-filmstrip { height: 50%; }
+.timeline-dock .timeline-track-row[data-size="small"] .clip-waveform {
+  height: 40%;
+}
+
+.timeline-dock .timeline-track-row[data-size="small"] .clip-label-text {
+  font-size: 0.65rem;
+}
+
+.timeline-dock .timeline-track-row[data-size="large"] .clip-filmstrip {
+  height: 50%;
+}
+
 .timeline-dock .timeline-track-row[data-size="large"] .clip-waveform {
   top: 50%;
   height: 45%;
@@ -1431,9 +1636,9 @@ input, textarea, [contenteditable="true"] {
   top: 0;
   bottom: 0;
 }
+
 /* Audio-only wins over large split-view */
-.timeline-dock .timeline-track-row[data-size="large"]
-  .timeline-clip[data-audio-only="true"] .clip-waveform {
+.timeline-dock .timeline-track-row[data-size="large"] .timeline-clip[data-audio-only="true"] .clip-waveform {
   top: 0;
   height: 100%;
 }
@@ -1447,9 +1652,18 @@ input, textarea, [contenteditable="true"] {
   cursor: ew-resize;
   z-index: 5;
 }
-.timeline-dock .clip-trim-left { left: 0; }
-.timeline-dock .clip-trim-right { right: 0; }
-.timeline-dock .clip-trim-handle:hover { background: rgba(168, 85, 247, 0.4); }
+
+.timeline-dock .clip-trim-left {
+  left: 0;
+}
+
+.timeline-dock .clip-trim-right {
+  right: 0;
+}
+
+.timeline-dock .clip-trim-handle:hover {
+  background: rgba(168, 85, 247, 0.4);
+}
 
 /* --- Task 8: bin drag preview --- */
 .bin-drag-preview {
@@ -1463,6 +1677,7 @@ input, textarea, [contenteditable="true"] {
   opacity: 0.85;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
 }
+
 .bin-drag-preview img {
   display: block;
   width: 80px;
@@ -1475,13 +1690,54 @@ input, textarea, [contenteditable="true"] {
    ============================================================ */
 .track-context-menu {
   position: fixed !important;
-  z-index: 99999 !important;
-  min-width: 200px;
+  z-index: 2147483647 !important;
+  width: 210px !important;
+  min-width: 210px !important;
+  max-width: 210px !important;
+  right: auto !important;
+  bottom: auto !important;
+  box-sizing: border-box;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 6px;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.track-context-menu button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  color: var(--text-primary) !important;
+  padding: 6px 8px !important;
+  border-radius: 5px !important;
+  font-weight: 500;
+  opacity: 1;
+}
+.track-context-menu button:hover:not(:disabled) {
+  background: var(--bg-hover) !important;
+}
+.track-context-menu button:disabled {
+  opacity: 0.4;
+}
+.track-context-menu button.danger {
+  color: var(--danger) !important;
+}
+.track-context-menu .track-menu-sep {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 4px 0;
+}
+.track-context-menu .track-menu-label {
+  padding: 4px 8px 2px;
+  font-size: 0.64rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .timeline-dock .timeline-clip[data-audio-only="true"] .clip-waveform {
@@ -1489,13 +1745,487 @@ input, textarea, [contenteditable="true"] {
   bottom: 0;
   height: 100%;
 }
+
 .timeline-dock .timeline-clip[data-audio-only="true"] .clip-waveform-svg path {
-  fill: rgba(56, 189, 248, 0.55);
+  fill: rgba(152, 166, 184, 0.78);
 }
 
 .timeline-lanes-scroll {
   background: var(--bg-surface);
+  padding: 0 !important;
+  margin: 0 !important;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
 .timeline-lanes {
-  min-height: 100%;
+  min-height: 0;
+  height: auto;
+  flex: 0 0 auto;
+  width: 100%;
+  min-width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+}
+.timeline-lanes .timeline-track-row,
+.timeline-lanes .track-lane {
+  width: 100%;
+  min-width: 100%;
+}
+.timeline-lanes .track-lane {
+  background: transparent;
+  position: relative;
+}
+.timeline-ruler {
+  width: 100%;
+  min-width: 100%;
+}
+
+/* Fix outer timeline panel padding/side gaps (yellow highlight) */
+.editor-layout,
+.editor-workspace,
+.timeline-dock,
+.timeline-body,
+.timeline-headers-col,
+.timeline-toolbar {
+  border-radius: 0 !important;
+}
+.editor-layout {
+  gap: 0 !important;
+  padding: 0 !important;
+}
+.editor-workspace {
+  gap: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.timeline-dock {
+  padding: 0 !important;
+  margin: 0 !important;
+  width: 100% !important;
+  border-left: none !important;
+  border-right: none !important;
+  border-bottom: none !important;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+.timeline-body {
+  padding: 0 !important;
+  margin: 0 !important;
+  gap: 0 !important;
+  width: 100% !important;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.timeline-toolbar {
+  margin: 0 !important;
+  padding: 4px 8px !important;
+  width: 100% !important;
+}
+.timeline-headers-col {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.ruler-corner {
+  padding: 0 !important;
+}
+
+/* Audio-only clip surface + waveform */
+.timeline-dock .timeline-clip {
+  border-radius: 2px !important;
+}
+.timeline-dock .timeline-clip[data-audio-only="true"] {
+  background: #2a2f38;
+}
+.timeline-dock .timeline-clip[data-audio-only="true"] .clip-waveform {
+  background: rgba(18, 22, 29, 0.55);
+}
+
+/* + Track dropdown + track volume badge */
+.timeline-toolbar {
+  overflow: visible !important;
+  position: relative;
+  z-index: 20;
+}
+.add-track-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.add-track-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  width: 155px !important;
+  min-width: 155px !important;
+  max-width: 155px !important;
+}
+.track-volume-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 34px;
+  height: 18px;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--bg-app);
+  border: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  user-select: none;
+  margin-right: 2px;
+}
+
+/* ============================================================
+   STEP 3 — Header width/input, timeline vertical sync, no gap
+   ============================================================ */
+.timeline-dock .track-header {
+  padding: 4px 8px !important;
+}
+
+.track-volume-input {
+  width: 42px;
+  height: 18px;
+  padding: 0 2px;
+  border-radius: 3px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-app);
+  color: var(--text-secondary);
+  font-size: 0.64rem;
+  font-weight: 600;
+  text-align: center;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.track-volume-input::-webkit-outer-spin-button,
+.track-volume-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.track-volume-input:focus {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.add-track-caret {
+  transition: transform 0.12s ease;
+}
+.add-track-caret.open {
+  transform: rotate(180deg);
+}
+
+/* Step 3 fixes: exact toolbar height + portal menu stacking */
+.timeline-toolbar {
+  height: 38px !important;
+  min-height: 38px !important;
+  max-height: 38px !important;
+  box-sizing: border-box;
+  overflow: visible !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.track-context-menu {
+  z-index: 2147483647 !important;
+}
+
+/* Force ruler + corner to same height so header rows and lane rows stay synced */
+.timeline-headers-col,
+.timeline-lanes-scroll {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.timeline-headers-col .ruler-corner,
+.timeline-lanes-scroll > .timeline-ruler {
+  height: 30px !important;
+  min-height: 30px !important;
+  max-height: 30px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  flex: 0 0 30px !important;
+  box-sizing: border-box;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22) !important;
+}
+.timeline-lanes-scroll > .timeline-lanes {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+}
+.timeline-lanes-scroll > .timeline-ruler {
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--bg-surface);
+  overflow: visible;
+  align-items: stretch;
+}
+.timeline-headers-col .ruler-corner {
+  position: sticky;
+  top: 0;
+  z-index: 7;
+  background: var(--bg-surface);
+  overflow: visible;
+}
+.timeline-headers-col .track-headers-scroll {
+  overflow-y: hidden !important;
+  overflow-x: hidden !important;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+.timeline-headers-col .track-headers-scroll::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+.timeline-lanes-scroll {
+  overflow-y: auto;
+  overflow-x: auto;
+  padding: 0 !important;
+  margin: 0 !important;
+  scrollbar-gutter: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.timeline-lanes-scroll::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+.timeline-lanes-scroll::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 5px;
+}
+/* Remove empty bottom gap / phantom scrollbar */
+.timeline-lanes-scroll > .timeline-lanes {
+  min-height: 0;
+  flex: 0 0 auto;
+  margin: 0 !important;
+  padding: 0 !important;
+  gap: 0 !important;
+  overflow: hidden;
+}
+.timeline-dock .track-header,
+.timeline-dock .timeline-track-row {
+  height: var(--row-h, 60px) !important;
+  min-height: var(--row-h, 60px) !important;
+  max-height: var(--row-h, 60px) !important;
+  flex: 0 0 var(--row-h, 60px) !important;
+  box-sizing: border-box;
+  margin: 0 !important;
+}
+.timeline-dock .timeline-track-row .track-lane {
+  height: 100%;
+}
+
+/* ============================================================
+   FINAL: exact-fit dock, no phantom scrollbar, endless lanes
+   Single source of truth for timeline layout. Must remain LAST.
+   ============================================================ */
+
+.timeline-dock {
+  display: flex !important;
+  flex-direction: column !important;
+  overflow: hidden !important;
+  box-sizing: border-box !important;
+  border-top: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.timeline-toolbar {
+  flex: 0 0 auto !important;
+  height: var(--timeline-toolbar-h, 38px) !important;
+  min-height: var(--timeline-toolbar-h, 38px) !important;
+  max-height: var(--timeline-toolbar-h, 38px) !important;
+  margin: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.timeline-body {
+  display: flex !important;
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  min-width: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  gap: 0 !important;
+}
+
+.timeline-headers-col {
+  display: flex !important;
+  flex-direction: column !important;
+  height: 100% !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.ruler-corner {
+  flex: 0 0 var(--timeline-ruler-h, 30px) !important;
+  height: var(--timeline-ruler-h, 30px) !important;
+  min-height: var(--timeline-ruler-h, 30px) !important;
+  max-height: var(--timeline-ruler-h, 30px) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-sizing: border-box !important;
+}
+
+.track-headers-scroll {
+  flex: 1 1 0 !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+.track-headers-scroll::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
+.track-headers-content {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  will-change: transform;
+}
+
+.timeline-lanes-scroll {
+  flex: 1 1 0 !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  height: 100% !important;
+  overflow-x: auto !important;
+  overflow-y: auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  gap: 0 !important;
+  box-sizing: border-box !important;
+  overscroll-behavior: contain;
+  background: var(--bg-surface);
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+}
+
+.timeline-ruler {
+  flex: 0 0 var(--timeline-ruler-h, 30px) !important;
+  height: var(--timeline-ruler-h, 30px) !important;
+  min-height: var(--timeline-ruler-h, 30px) !important;
+  max-height: var(--timeline-ruler-h, 30px) !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.22) !important;
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 6;
+  background: var(--bg-elevated) !important;
+  min-width: var(--lane-content-w, 100%) !important;
+  width: max(100%, var(--lane-content-w, 100%)) !important;
+}
+
+.timeline-lanes {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  flex: 0 0 auto !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  display: flex !important;
+  flex-direction: column !important;
+  min-width: var(--lane-content-w, 100%) !important;
+  width: max(100%, var(--lane-content-w, 100%)) !important;
+  background: var(--bg-surface);
+}
+
+.timeline-dock .track-header,
+.timeline-dock .timeline-track-row,
+.track-header,
+.timeline-track-row {
+  height: var(--row-h, 60px) !important;
+  min-height: var(--row-h, 60px) !important;
+  max-height: var(--row-h, 60px) !important;
+  flex: 0 0 var(--row-h, 60px) !important;
+  box-sizing: border-box !important;
+  margin: 0 !important;
+  overflow: hidden !important;
+  border-top: 1px solid var(--border-subtle) !important;
+  border-bottom: 0 !important;
+}
+
+.timeline-dock[data-track-size="small"],
+.timeline-dock[data-track-size="medium"],
+.timeline-dock[data-track-size="large"] {
+  --track-h: unset;
+}
+.timeline-track-row[data-size="small"],
+.timeline-headers-col .track-header[data-size="small"],
+.timeline-track-row[data-size="medium"],
+.timeline-headers-col .track-header[data-size="medium"],
+.timeline-track-row[data-size="large"],
+.timeline-headers-col .track-header[data-size="large"] {
+  --track-row-h: unset;
+  --track-h: unset;
+}
+
+.timeline-track-row,
+.track-lane {
+  min-width: var(--lane-content-w, 100%) !important;
+  width: 100% !important;
+  box-sizing: border-box !important;
+}
+.track-lane {
+  height: 100% !important;
+  min-height: 100% !important;
+  max-height: 100% !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  position: relative !important;
+  background: var(--bg-elevated);
+}
+
+.timeline-lanes-scroll > .timeline-lanes {
+  height: auto !important;
+  min-height: 0 !important;
+  max-height: none !important;
+  overflow: visible !important;
+  flex: 0 0 auto !important;
 }

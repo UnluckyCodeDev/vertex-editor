@@ -2,6 +2,7 @@ import React from 'react';
 
 export type IconName =
   | 'arrow-left'
+  | 'chevron-down'
   | 'undo'
   | 'redo'
   | 'split'
@@ -47,6 +48,12 @@ export const Icon: React.FC<IconProps> = ({ name, size = 15 }) => {
         <svg {...common}>
           <path d="M19 12H5" />
           <path d="m12 19-7-7 7-7" />
+        </svg>
+      );
+    case 'chevron-down':
+      return (
+        <svg {...common}>
+          <polyline points="6 9 12 15 18 9" />
         </svg>
       );
     case 'undo':
