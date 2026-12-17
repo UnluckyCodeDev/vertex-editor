@@ -40,7 +40,7 @@ const TOOLBAR_HEIGHT = 38;
 const RULER_HEIGHT = 30;
 const AUTO_FIT_TRACKS = 4;
 const MAX_AUTO_FIT_TRACKS = 8;
-const ABSOLUTE_MIN_TRACKS = 1;
+//const ABSOLUTE_MIN_TRACKS = 1;
 const ROW_HEIGHT_SMALL = 30;
 const ROW_HEIGHT_MEDIUM = 60;
 const ROW_HEIGHT_LARGE = 96;
@@ -190,7 +190,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const [selectedClipId, setSelectedClipId] = useState<string | null>(null);
     const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
 
-    const [showAudioSound, setShowAudioSound] = useState(true);
+    const [showAudioSound] = useState(true);
     const [showAudioLevel, setShowAudioLevel] = useState(false);
     const [showOpacityLevel, setShowOpacityLevel] = useState(false);
 
@@ -286,7 +286,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         [project.tracks, trackSize]
     );
 
-    const exactContentHeight = chromeHeight + trackTotalHeight;
+    //const exactContentHeight = chromeHeight + trackTotalHeight;
 
     // Horizontal-scrollbar compensation: when lane content is wider than the
     // scroller, the horizontal scrollbar eats ~10px of vertical space and would
@@ -2660,7 +2660,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                             willChange: 'transform',
                                         }}
                                     >
-                                    {project.tracks.map((track, trackIndex) => {
+                                    {project.tracks.map((track) => {
                                         const size = trackSize[track.id] ?? 'medium';
                                         const isMenuOpen = openTrackMenuId === track.id;
                                         const isEditingName = editingTrackNameId === track.id;
