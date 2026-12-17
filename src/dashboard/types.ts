@@ -1,0 +1,118 @@
+import type { MediaAsset, VideoProject } from '../types/project';
+
+export type DashboardTabId =
+  | 'home'
+  | 'tutorials'
+  | 'templates'
+  | 'projects'
+  | 'uploads'
+  | 'exports';
+
+export type ProjectPresetKind = 'video' | 'recording' | 'podcast' | 'storyboard';
+
+export interface PresetOption {
+  kind: ProjectPresetKind;
+  label: string;
+  description: string;
+  defaultName: string;
+}
+
+export interface QuickActionItem {
+  id: string;
+  kind: ProjectPresetKind | 'upload';
+  label: string;
+  description: string;
+}
+
+export interface QuickTemplateItem {
+  id: string;
+  title: string;
+  category: string;
+  accent: string;
+  durationLabel?: string;
+}
+
+export interface TutorialGuide {
+  id: string;
+  title: string;
+  description: string;
+  durationLabel: string;
+  videoUrl?: string;
+  thumbnailUrl?: string;
+  chapters?: string[];
+}
+
+export interface TemplateItem {
+  id: string;
+  title: string;
+  category: string;
+  source: 'builtin' | 'online';
+  aspectRatio?: string;
+  durationLabel?: string;
+  author?: string;
+  previewUrl?: string;
+  description?: string;
+}
+
+export interface UploadItem {
+  id: string;
+  asset: MediaAsset;
+  projectId: string;
+  projectName: string;
+}
+
+export interface ExportItem {
+  id: string;
+  projectId: string;
+  projectName: string;
+  fileName: string;
+  createdAt: number;
+  durationSec?: number;
+  sizeBytes?: number;
+  status: 'completed' | 'processing' | 'failed';
+}
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  message: string;
+  createdAt: number;
+  read: boolean;
+  kind?: 'export' | 'system' | 'info';
+}
+
+export interface KeybindHelpItem {
+  keys: string;
+  action: string;
+}
+
+export interface HelpSection {
+  title: string;
+  items: KeybindHelpItem[];
+}
+
+export interface FeedbackEntry {
+  id: string;
+  message: string;
+  email?: string;
+  createdAt: number;
+  delivered: boolean;
+  deliveryError?: string;
+}
+
+export interface DashboardShellProps {
+  projects: VideoProject[];
+  resumeProject: VideoProject | null;
+  onDismissResume: () => void;
+  onCreateProject: (name: string) => void;
+  onOpenProject: (project: VideoProject) => void;
+  onDeleteProject: (id: string) => void;
+  onImportProjectFile: (file: File) => Promise<void>;
+
+  // Optional extensions (backwards compatible with existing App wiring)
+  onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind) => void;
+  onRemoveUploads?: (items: UploadItem[]) => void | Promise<void>;
+  onOpenExport?: (item: ExportItem) => void;
+  onImportTemplateFile?: (file: File) => Promise<void>;
+  onUseTemplate?: (template: TemplateItem) => void;
+}
