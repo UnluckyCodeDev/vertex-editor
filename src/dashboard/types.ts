@@ -94,6 +94,17 @@ export interface FeedbackEntry {
   deliveryError?: string;
 }
 
+export interface TutorialGuide {
+  id: string;
+  title: string;
+  description: string;
+  durationLabel: string;
+  addedAt?: string;
+  videoUrl?: string;
+  thumbnailUrl?: string;
+  chapters?: string[];
+}
+
 export interface DashboardShellProps {
   projects: VideoProject[];
   resumeProject: VideoProject | null;

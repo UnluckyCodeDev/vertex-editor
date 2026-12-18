@@ -56,29 +56,37 @@ export const TUTORIAL_GUIDES: TutorialGuide[] = [
   {
     id: 'tut-1',
     title: 'Getting started with the VERTEX timeline',
-    description: 'Learn how to add media, place clips, drag to snap, trim clip edges and split at the playhead.',
+    description:
+      'Learn how to import local media from your device, place clips onto video and overlay tracks, drag with magnetic snapping, trim clip edges accurately, and split footage at the playhead without leaving the browser.',
     durationLabel: '04:20',
+    addedAt: '11/06/2026',
     chapters: ['Adding media', 'Timeline basics', 'Trimming and splitting'],
   },
   {
     id: 'tut-2',
     title: 'Working with track headers and track sizes',
-    description: 'Create video, audio and overlay tracks, adjust track volume, mute, lock and change track heights.',
+    description:
+      'Create video, audio, and overlay tracks, adjust per-track volume, mute or lock tracks during complex edits, reorder lanes, and switch track heights between Small, Medium, and Large.',
     durationLabel: '03:15',
+    addedAt: '11/12/2026',
     chapters: ['Adding tracks', 'Track headers', 'Small / Medium / Large'],
   },
   {
     id: 'tut-3',
     title: 'Captions, opacity and audio envelopes',
-    description: 'Use the clip inspector and timeline envelopes to animate opacity or audio levels smoothly.',
+    description:
+      'Configure caption overlays in the clip inspector and keyframe timeline envelopes to fade opacity in and out or duck background music smoothly behind voiceovers.',
     durationLabel: '05:05',
+    addedAt: '11/24/2026',
     chapters: ['Caption overlay', 'Opacity envelope', 'Audio envelope'],
   },
   {
     id: 'tut-4',
     title: 'Exporting and importing .vproj bundles',
-    description: 'Download a raw .vproj bundle and import it back into another browser or project.',
+    description:
+      'Package a project and its referenced local media into a portable .vproj bundle for backup or handoff, then restore it into another browser session or workspace.',
     durationLabel: '02:40',
+    addedAt: '12/05/2026',
     chapters: ['Raw bundle export', 'Project upload'],
   },
 ];

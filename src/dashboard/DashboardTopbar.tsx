@@ -6,9 +6,13 @@ import { useNotifications } from '../notifications/useNotifications';
 import {
   countFeedbackWords,
   getRemainingFeedbackSubmissions,
+  isDevEnvironment,
+  isDevUnlimitedFeedbackEnabled,
   loadFeedbackLog,
   MAX_FEEDBACK_SUBMISSIONS,
   MAX_FEEDBACK_WORDS,
+  resetFeedbackSubmissionCount,
+  setDevUnlimitedFeedbackEnabled,
   submitFeedback,
 } from '../feedback/feedbackClient';
 
@@ -82,6 +86,9 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
   const [feedbackEmail, setFeedbackEmail] = useState('');
   const [sendingFeedback, setSendingFeedback] = useState(false);
   const [feedbackLog, setFeedbackLog] = useState(() => loadFeedbackLog());
+  const [devUnlimited, setDevUnlimited] = useState(() =>
+    isDevUnlimitedFeedbackEnabled()
+  );
   const [remainingFeedback, setRemainingFeedback] = useState(() =>
     getRemainingFeedbackSubmissions()
   );
@@ -100,33 +107,9 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
     setOpenPanel((prev) => (prev === panel ? null : panel));
   };
 
-  const handleNotificationClick = (item: NotificationItem) => {
-    if (overrideActive) {
-      setOverrideItems((prev) =>
-        prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
-      );
-    }
-    markRead(item.id);
-  };
-
-  const handleMarkAllRead = () => {
-    if (overrideActive) {
-      setOverrideItems((prev) => prev.map((n) => ({ ...n, read: true })));
-    }
-    markAllRead();
-  };
-
-  const handleClearNotifications = () => {
-    if (overrideActive) {
-      setOverrideItems([]);
-      setOverrideActive(false);
-    }
-    clear();
-  };
-
   const wordCount = countFeedbackWords(feedbackMessage);
   const overWordLimit = wordCount > MAX_FEEDBACK_WORDS;
-  const limitReached = remainingFeedback <= 0;
+  const limitReached = !devUnlimited && remainingFeedback <= 0;
 
   const handleSendFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -145,7 +128,13 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
       setRemainingFeedback(result.remaining);
       setFeedbackMessage('');
       setFeedbackEmail('');
-      setFeedbackStatus('Feedback saved to local log.');
+      setFeedbackStatus(
+        result.delivered
+          ? 'Feedback sent and logged locally.'
+          : result.error
+            ? `Saved locally (${result.error}).`
+            : 'Saved locally.'
+      );
     } catch (err) {
       setRemainingFeedback(getRemainingFeedbackSubmissions());
       setFeedbackStatus(
@@ -156,10 +145,7 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
     }
   };
 
-  const isDevMode = Boolean(
-    typeof import.meta !== 'undefined' &&
-      (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
-  );
+  const isDevMode = isDevEnvironment();
 
   return (
     <>
@@ -236,7 +222,12 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                   <button
                     type="button"
                     className="btn-ghost btn-xs"
-                    onClick={handleMarkAllRead}
+                    onClick={() => {
+                      if (overrideActive) {
+                        setOverrideItems((prev) => prev.map((n) => ({ ...n, read: true })));
+                      }
+                      markAllRead();
+                    }}
                     disabled={displayedUnreadCount === 0}
                   >
                     Mark all read
@@ -244,7 +235,13 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                   <button
                     type="button"
                     className="btn-ghost btn-xs"
-                    onClick={handleClearNotifications}
+                    onClick={() => {
+                      if (overrideActive) {
+                        setOverrideItems([]);
+                        setOverrideActive(false);
+                      }
+                      clear();
+                    }}
                     disabled={displayedNotifications.length === 0}
                   >
                     Clear
@@ -269,11 +266,23 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                     role="button"
                     tabIndex={0}
                     className={`dashboard-notification-item ${n.read ? '' : 'unread'}`}
-                    onClick={() => handleNotificationClick(n)}
+                    onClick={() => {
+                      if (overrideActive) {
+                        setOverrideItems((prev) =>
+                          prev.map((item) => (item.id === n.id ? { ...item, read: true } : item))
+                        );
+                      }
+                      markRead(n.id);
+                    }}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        handleNotificationClick(n);
+                        if (overrideActive) {
+                          setOverrideItems((prev) =>
+                            prev.map((item) => (item.id === n.id ? { ...item, read: true } : item))
+                          );
+                        }
+                        markRead(n.id);
                       }
                     }}
                   >
@@ -334,18 +343,49 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
           >
             <div className="dashboard-popover-header">
               <strong>Send Feedback</strong>
-              <button
-                type="button"
-                className="dashboard-popover-close"
-                aria-label="Close feedback"
-                onClick={() => setOpenPanel(null)}
-              >
-                <CloseIcon />
-              </button>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                {isDevMode && (
+                  <>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => {
+                        const next = !devUnlimited;
+                        setDevUnlimitedFeedbackEnabled(next);
+                        setDevUnlimited(next);
+                        setRemainingFeedback(getRemainingFeedbackSubmissions());
+                      }}
+                    >
+                      {devUnlimited ? 'Unlimited: ON (dev)' : 'Unlimited: OFF (dev)'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() => {
+                        resetFeedbackSubmissionCount();
+                        setRemainingFeedback(getRemainingFeedbackSubmissions());
+                        setFeedbackStatus('Submission count reset to 0 (dev).');
+                      }}
+                    >
+                      Reset count
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  className="dashboard-popover-close"
+                  aria-label="Close feedback"
+                  onClick={() => setOpenPanel(null)}
+                >
+                  <CloseIcon />
+                </button>
+              </div>
             </div>
 
             <div className="dashboard-card-meta">
-              Submissions remaining: {remainingFeedback} of {MAX_FEEDBACK_SUBMISSIONS}
+              {devUnlimited
+                ? 'Submissions remaining: Unlimited (dev mode)'
+                : `Submissions remaining: ${remainingFeedback} of ${MAX_FEEDBACK_SUBMISSIONS}`}
             </div>
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
@@ -429,7 +469,12 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                     <div key={entry.id} className="dashboard-feedback-entry">
                       <div>{entry.message}</div>
                       <div className="dashboard-card-meta">
-                        {new Date(entry.createdAt).toLocaleString()} · saved locally
+                        {new Date(entry.createdAt).toLocaleString()} ·{' '}
+                        {entry.delivered
+                          ? 'sent'
+                          : entry.deliveryError
+                            ? `local only (${entry.deliveryError})`
+                            : 'local only'}
                       </div>
                     </div>
                   ))

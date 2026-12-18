@@ -1,24 +1,22 @@
-/**
- * Client-side symmetric encryption/decryption helpers using Web Crypto API (AES-GCM + PBKDF2).
- *
- * SECURITY LIMITATIONS:
- * Client-side encryption/obfuscation only raises the bar against casual inspection
- * of static strings in the bundle. Because the passphrase and decryption code are
- * delivered to the browser, a determined attacker can inspect the bundle or
- * intercept runtime decryption to recover the webhook URL. For real protection
- * of webhook credentials or endpoints, route submissions through a server-side proxy.
- */
-
 const DEFAULT_PASSPHRASE = 'vertex-client-webhook-key-v1';
 const PBKDF2_ITERATIONS = 100_000;
 
 export const ENCRYPTED_WEBHOOK_STORAGE_KEY = 'vertex.feedbackEncryptedWebhook';
 
-/**
- * Placeholder encrypted payload generated with `scripts/encrypt-webhook.mjs`.
- * Replace this via VITE_ENCRYPTED_WEBHOOK_URL (or localStorage override) for real delivery.
- */
-export const DEFAULT_ENCRYPTED_WEBHOOK_PAYLOAD = 'v1.uFai0u15NIQsBT9vo/Wa9g==.7Gu2wxq1AbyUo9P4.SCXOJ9I4JTAsIM/kyxvzZXax67DekyGFCUvIU79pKQ2aj1DC10r0m2fe7p0S9XBXN40aDx4wLCRsqtF5F/xp/WeGdKr0eZot2f4hNtdP42/mHzb0NZgPKkIivR66BXHMhH5NFp8fbiktWpdRK5pBMP7KJUL5UNRKrVmP1CWtlUT7RLlp4++0QZlp4gUUVo+5pALtKO5gsKeSEyBHns/FNWaoVhmuM0c26p5i8uAbtRzl0esL9ksihDdqaoMFZftxf7u0LJmjM42e4MRnjIakid40pP7+Y94DashO42AkZuE2gw78c7lqTii1UyG+caJAURxwiLzf/8qvHs77O2W8j2lbcYVv0w==';
+export const DEFAULT_ENCRYPTED_WEBHOOK_PAYLOAD =
+  'v1.AAAAAAAAAAAAAAAAAAAAAA==.AAAAAAAAAAAAAAA=.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+
+export type DecryptFailureReason =
+  | 'missing'
+  | 'malformed'
+  | 'decrypt_failed'
+  | 'invalid_scheme'
+  | 'no_subtle_crypto';
+
+export interface DecryptWebhookResult {
+  url: string | null;
+  reason?: DecryptFailureReason;
+}
 
 function base64ToBytes(b64: string): Uint8Array {
   const binary = atob(b64);
@@ -40,14 +38,17 @@ function bytesToBase64(bytes: Uint8Array): string {
 function getPassphrase(): string {
   if (typeof import.meta !== 'undefined') {
     const env = (import.meta as unknown as { env?: Record<string, string> }).env;
-    if (env?.VITE_WEBHOOK_PASSPHRASE) {
-      return env.VITE_WEBHOOK_PASSPHRASE;
+    if (env?.VITE_WEBHOOK_PASSPHRASE && env.VITE_WEBHOOK_PASSPHRASE.trim()) {
+      return env.VITE_WEBHOOK_PASSPHRASE.trim();
     }
   }
   return DEFAULT_PASSPHRASE;
 }
 
-async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<CryptoKey> {
+async function deriveAesKey(
+  passphrase: string,
+  salt: Uint8Array
+): Promise<CryptoKey> {
   const encoder = new TextEncoder();
   const baseKey = await crypto.subtle.importKey(
     'raw',
@@ -70,9 +71,6 @@ async function deriveAesKey(passphrase: string, salt: Uint8Array): Promise<Crypt
   );
 }
 
-/**
- * Encrypts a plain-text webhook URL into a versioned `v1.<salt>.<iv>.<ciphertext+tag>` token.
- */
 export async function encryptWebhookUrl(
   plainUrl: string,
   passphrase: string = getPassphrase()
@@ -82,7 +80,7 @@ export async function encryptWebhookUrl(
     throw new Error('Webhook URL cannot be empty.');
   }
   if (!crypto?.subtle) {
-    throw new Error('Web Crypto API (crypto.subtle) is unavailable in this environment.');
+    throw new Error('Web Crypto API (crypto.subtle) is unavailable.');
   }
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
@@ -104,21 +102,17 @@ export async function encryptWebhookUrl(
   ].join('.');
 }
 
-/**
- * Decrypts a `v1.<salt>.<iv>.<ciphertext+tag>` payload back to a webhook URL.
- * Returns null if empty, malformed, or decryption fails (e.g., placeholder token).
- */
-export async function decryptWebhookUrl(
+export async function decryptWebhookUrlWithDetails(
   encryptedPayload: string,
   passphrase: string = getPassphrase()
-): Promise<string | null> {
+): Promise<DecryptWebhookResult> {
   const trimmed = encryptedPayload.trim();
-  if (!trimmed) return null;
-  if (!crypto?.subtle) return null;
+  if (!trimmed) return { url: null, reason: 'missing' };
+  if (!crypto?.subtle) return { url: null, reason: 'no_subtle_crypto' };
 
   const parts = trimmed.split('.');
   if (parts.length !== 4 || parts[0] !== 'v1') {
-    return null;
+    return { url: null, reason: 'malformed' };
   }
 
   try {
@@ -126,7 +120,7 @@ export async function decryptWebhookUrl(
     const iv = base64ToBytes(parts[2]);
     const ciphertext = base64ToBytes(parts[3]);
     if (salt.length === 0 || iv.length === 0 || ciphertext.length < 16) {
-      return null;
+      return { url: null, reason: 'malformed' };
     }
 
     const key = await deriveAesKey(passphrase, salt);
@@ -137,13 +131,24 @@ export async function decryptWebhookUrl(
     );
 
     const decoded = new TextDecoder().decode(plainBuffer).trim();
-    if (!decoded || (!decoded.startsWith('https://') && !decoded.startsWith('http://'))) {
-      return null;
+    if (
+      !decoded ||
+      (!decoded.startsWith('https://') && !decoded.startsWith('http://'))
+    ) {
+      return { url: null, reason: 'invalid_scheme' };
     }
-    return decoded;
+    return { url: decoded };
   } catch {
-    return null;
+    return { url: null, reason: 'decrypt_failed' };
   }
+}
+
+export async function decryptWebhookUrl(
+  encryptedPayload: string,
+  passphrase: string = getPassphrase()
+): Promise<string | null> {
+  const res = await decryptWebhookUrlWithDetails(encryptedPayload, passphrase);
+  return res.url;
 }
 
 export function getConfiguredEncryptedWebhook(): string {
@@ -160,7 +165,10 @@ export function getConfiguredEncryptedWebhook(): string {
 
   if (typeof import.meta !== 'undefined') {
     const env = (import.meta as unknown as { env?: Record<string, string> }).env;
-    if (env?.VITE_ENCRYPTED_WEBHOOK_URL && env.VITE_ENCRYPTED_WEBHOOK_URL.trim()) {
+    if (
+      env?.VITE_ENCRYPTED_WEBHOOK_URL &&
+      env.VITE_ENCRYPTED_WEBHOOK_URL.trim()
+    ) {
       return env.VITE_ENCRYPTED_WEBHOOK_URL.trim();
     }
   }

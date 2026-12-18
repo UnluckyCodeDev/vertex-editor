@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { MediaAsset, TimelineClip, VideoProject } from '../types/project';
 import { loadMediaFile } from '../storage/opfs';
 
@@ -8,117 +8,95 @@ export type ProjectThumbnailState =
   | { status: 'black'; url: null; mode: 'black' }
   | { status: 'placeholder'; url: null; mode: 'placeholder' };
 
-type ClipLike = TimelineClip & {
-  mediaId?: string;
-  sourceId?: string;
-  trackId?: string;
-  inSec?: number;
-  start?: number;
-};
+type CachedThumbnail =
+  | { status: 'ready'; url: string }
+  | { status: 'black' }
+  | { status: 'placeholder' };
 
-const THUMBNAIL_CACHE = new Map<string, { url: string; kind: 'video' | 'image' }>();
+const MAX_CACHE_SIZE = 64;
+const THUMBNAIL_CACHE = new Map<string, CachedThumbnail>();
+const IN_FLIGHT = new Map<string, Promise<CachedThumbnail>>();
+
 const CAPTURE_WIDTH = 320;
 const CAPTURE_HEIGHT = 180;
+const VIDEO_TIMEOUT_MS = 4000;
 
-function getCacheKey(project: VideoProject): string {
-  return `${project.id}:${project.updatedAt}`;
-}
-
-function getClipStartSec(clip: ClipLike): number {
-  if (typeof clip.startSec === 'number') return clip.startSec;
-  if (typeof clip.start === 'number') return clip.start;
-  return 0;
-}
-
-function getClipInSec(clip: ClipLike): number {
-  if (typeof clip.inPointSec === 'number') return clip.inPointSec;
-  if (typeof clip.inSec === 'number') return clip.inSec;
-  return 0;
-}
-
-function getAllClips(project: VideoProject): ClipLike[] {
-  const projectRecord = project as unknown as {
-    tracks?: Array<{ clips?: unknown }>;
-    clips?: unknown;
-  };
-  const clips: ClipLike[] = [];
-
-  if (Array.isArray(projectRecord.tracks)) {
-    for (const track of projectRecord.tracks) {
-      if (track && Array.isArray(track.clips)) {
-        clips.push(...(track.clips as ClipLike[]));
-      }
+function setCache(key: string, value: CachedThumbnail): void {
+  if (THUMBNAIL_CACHE.has(key)) {
+    THUMBNAIL_CACHE.delete(key);
+  }
+  THUMBNAIL_CACHE.set(key, value);
+  if (THUMBNAIL_CACHE.size > MAX_CACHE_SIZE) {
+    const oldest = THUMBNAIL_CACHE.keys().next().value;
+    if (oldest !== undefined) {
+      THUMBNAIL_CACHE.delete(oldest);
     }
   }
-
-  if (clips.length === 0 && Array.isArray(projectRecord.clips)) {
-    clips.push(...(projectRecord.clips as ClipLike[]));
-  }
-
-  return clips;
 }
 
 function findEarliestVisualClip(
-  clips: ClipLike[],
-  assetsById: Map<string, MediaAsset>
-): { clip: ClipLike; asset: MediaAsset } | null {
+  project: VideoProject
+): { clip: TimelineClip; asset: MediaAsset } | null {
+  const assetsById = new Map<string, MediaAsset>();
+  for (const asset of project.assets ?? []) {
+    assetsById.set(asset.id, asset);
+  }
+
+  const tracksById = new Map(
+    (project.tracks ?? []).map((t) => [t.id, t])
+  );
+
+  const clips = Array.isArray(project.clips) ? project.clips : [];
   const visualClips = clips
     .map((clip) => {
-      const assetId = clip.assetId ?? clip.mediaId ?? clip.sourceId;
-      if (!assetId) return null;
-      const asset = assetsById.get(assetId);
+      const asset = assetsById.get(clip.assetId);
       if (!asset) return null;
       if (asset.type !== 'video' && asset.type !== 'image') return null;
+
+      const track = tracksById.get(clip.trackId);
+      if (track && track.kind === 'audio') return null;
+
       return { clip, asset };
     })
-    .filter((entry): entry is { clip: ClipLike; asset: MediaAsset } => entry !== null);
+    .filter((entry): entry is { clip: TimelineClip; asset: MediaAsset } => entry !== null);
 
   if (visualClips.length === 0) return null;
 
   visualClips.sort((a, b) => {
-    const aStart = getClipStartSec(a.clip);
-    const bStart = getClipStartSec(b.clip);
-    if (aStart !== bStart) return aStart - bStart;
-    return getClipInSec(a.clip) - getClipInSec(b.clip);
+    const startDiff = (a.clip.startSec ?? 0) - (b.clip.startSec ?? 0);
+    if (startDiff !== 0) return startDiff;
+    return (a.clip.inPointSec ?? 0) - (b.clip.inPointSec ?? 0);
   });
 
   return visualClips[0];
 }
 
-function waitForDecodedFrame(video: HTMLVideoElement): Promise<void> {
-  return new Promise((resolve) => {
-    const anyVideo = video as HTMLVideoElement & {
-      requestVideoFrameCallback?: (cb: () => void) => number;
-    };
-    if (typeof anyVideo.requestVideoFrameCallback === 'function') {
-      anyVideo.requestVideoFrameCallback(() => resolve());
-      return;
-    }
-    requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
-  });
-}
-
 function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<string> {
   return new Promise((resolve, reject) => {
     const video = document.createElement('video');
-    video.preload = 'auto';
+    video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
 
     let settled = false;
+    const timer = window.setTimeout(() => {
+      finishReject(new Error('Thumbnail video probe timed out'));
+    }, VIDEO_TIMEOUT_MS);
+
     const cleanup = () => {
+      window.clearTimeout(timer);
       video.removeEventListener('loadeddata', onLoadedData);
       video.removeEventListener('seeked', onSeeked);
       video.removeEventListener('error', onError);
-      video.src = '';
+      video.removeAttribute('src');
       video.load();
     };
 
-    const finishResolve = (value: string) => {
+    const finishResolve = (url: string) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(value);
+      resolve(url);
     };
 
     const finishReject = (err: unknown) => {
@@ -128,16 +106,28 @@ function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<s
       reject(err);
     };
 
-    const drawFrame = async () => {
-      try {
-        await waitForDecodedFrame(video);
+    let triedFallbackSeek = false;
 
+    const isMostlyBlack = (ctx: CanvasRenderingContext2D): boolean => {
+      const sample = ctx.getImageData(0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT).data;
+      let sum = 0;
+      const step = 16; // sample every 4th pixel
+      let count = 0;
+      for (let i = 0; i < sample.length; i += 4 * step) {
+        sum += sample[i] + sample[i + 1] + sample[i + 2];
+        count++;
+      }
+      return count > 0 && sum / (count * 3) < 4;
+    };
+
+    const drawFrame = () => {
+      try {
         const canvas = document.createElement('canvas');
         canvas.width = CAPTURE_WIDTH;
         canvas.height = CAPTURE_HEIGHT;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          finishReject(new Error('Canvas 2D context unavailable'));
+          finishReject(new Error('2D canvas context unavailable'));
           return;
         }
 
@@ -153,7 +143,30 @@ function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<s
         ctx.fillRect(0, 0, CAPTURE_WIDTH, CAPTURE_HEIGHT);
         ctx.drawImage(video, dx, dy, drawW, drawH);
 
-        finishResolve(canvas.toDataURL('image/jpeg', 0.82));
+        const duration = Number.isFinite(video.duration) ? video.duration : 0;
+        if (
+          !triedFallbackSeek &&
+          seekSec <= 0.05 &&
+          duration > 0.6 &&
+          isMostlyBlack(ctx)
+        ) {
+          triedFallbackSeek = true;
+          video.currentTime = Math.min(0.5, duration * 0.25);
+          return;
+        }
+
+        const finalize = () => finishResolve(canvas.toDataURL('image/jpeg', 0.82));
+        const rvfc = (video as HTMLVideoElement & {
+          requestVideoFrameCallback?: (cb: () => void) => number;
+        }).requestVideoFrameCallback;
+        if (typeof rvfc === 'function') {
+          rvfc.call(video, () => {
+            ctx.drawImage(video, dx, dy, drawW, drawH);
+            finalize();
+          });
+        } else {
+          requestAnimationFrame(finalize);
+        }
       } catch (err) {
         finishReject(err);
       }
@@ -167,24 +180,19 @@ function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<s
           : Math.max(0, seekSec);
 
       if (Math.abs(video.currentTime - targetTime) < 0.02 && video.readyState >= 2) {
-        void drawFrame();
+        drawFrame();
         return;
       }
 
       try {
         video.currentTime = targetTime;
       } catch {
-        void drawFrame();
+        drawFrame();
       }
     };
 
-    const onSeeked = () => {
-      void drawFrame();
-    };
-
-    const onError = () => {
-      finishReject(new Error('Failed to load video frame for thumbnail'));
-    };
+    const onSeeked = () => drawFrame();
+    const onError = () => finishReject(new Error('Video element failed to decode'));
 
     video.addEventListener('loadeddata', onLoadedData, { once: true });
     video.addEventListener('seeked', onSeeked, { once: true });
@@ -193,157 +201,149 @@ function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<s
   });
 }
 
-async function fileToDataUrl(file: File): Promise<string> {
+function fileToDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('FileReader did not return a data URL'));
-      }
+      if (typeof reader.result === 'string') resolve(reader.result);
+      else reject(new Error('FileReader result was not a string'));
     };
-    reader.onerror = () => reject(reader.error ?? new Error('FileReader error'));
+    reader.onerror = () => reject(reader.error ?? new Error('FileReader failed'));
     reader.readAsDataURL(file);
   });
 }
 
-export function useProjectThumbnail(project: VideoProject): ProjectThumbnailState {
-  const cacheKey = getCacheKey(project);
-  const allClips = getAllClips(project);
-  const hasAnyClips = allClips.length > 0;
-
-  const assetsById = new Map<string, MediaAsset>();
-  for (const asset of project.assets ?? []) {
-    assetsById.set(asset.id, asset);
+function toState(cached: CachedThumbnail): ProjectThumbnailState {
+  if (cached.status === 'ready') {
+    return { status: 'ready', url: cached.url, mode: 'image' };
   }
+  if (cached.status === 'placeholder') {
+    return { status: 'placeholder', url: null, mode: 'placeholder' };
+  }
+  return { status: 'black', url: null, mode: 'black' };
+}
 
-  const earliestVisual = findEarliestVisualClip(allClips, assetsById);
-  const startsAtZero =
-    earliestVisual !== null && getClipStartSec(earliestVisual.clip) <= 0.001;
+export function useProjectThumbnail(project: VideoProject): ProjectThumbnailState {
+  const clipsSignature = useMemo(
+    () =>
+      (project.clips ?? [])
+        .map((c) => `${c.id}:${c.assetId}:${c.trackId}:${c.startSec}:${c.inPointSec}`)
+        .join('|'),
+    [project.clips]
+  );
 
-  const cached = THUMBNAIL_CACHE.get(cacheKey);
+  const assetsSignature = useMemo(
+    () => (project.assets ?? []).map((a) => `${a.id}:${a.type}`).join('|'),
+    [project.assets]
+  );
+
+  const cacheKey = `${project.id}:${project.updatedAt}:${clipsSignature}:${assetsSignature}`;
 
   const [state, setState] = useState<ProjectThumbnailState>(() => {
-    if (cached) {
-      return { status: 'ready', url: cached.url, mode: 'image' };
+    const cached = THUMBNAIL_CACHE.get(cacheKey);
+    if (cached) return toState(cached);
+
+    // Reuse the most recent ready frame for this project while the new revision decodes
+    for (const [key, entry] of Array.from(THUMBNAIL_CACHE.entries()).reverse()) {
+      if (key.startsWith(`${project.id}:`) && entry.status === 'ready') {
+        return { status: 'ready', url: entry.url, mode: 'image' };
+      }
     }
-    if (!earliestVisual) {
-      return hasAnyClips
-        ? { status: 'black', url: null, mode: 'black' }
-        : { status: 'placeholder', url: null, mode: 'placeholder' };
-    }
-    if (!startsAtZero) {
-      return { status: 'black', url: null, mode: 'black' };
-    }
-    return { status: 'loading', url: null, mode: 'black' };
+
+    return { status: 'loading', url: null, mode: 'placeholder' };
   });
 
   useEffect(() => {
+    const cached = THUMBNAIL_CACHE.get(cacheKey);
+    if (cached) {
+      setState(toState(cached));
+      return;
+    }
+
     let cancelled = false;
-    let objectUrl: string | null = null;
+    let promise = IN_FLIGHT.get(cacheKey);
 
-    const existing = THUMBNAIL_CACHE.get(cacheKey);
-    if (existing) {
-      setState({ status: 'ready', url: existing.url, mode: 'image' });
-      return () => {
-        cancelled = true;
-      };
-    }
+    if (!promise) {
+      promise = (async (): Promise<CachedThumbnail> => {
+        const hasAnyClips = (project.clips?.length ?? 0) > 0;
+        const earliest = findEarliestVisualClip(project);
 
-    if (!earliestVisual) {
-      if (import.meta.env?.DEV && hasAnyClips) {
-        console.debug('[useProjectThumbnail] no visual clip matched assets', {
-          projectId: project.id,
-          clipsCount: allClips.length,
-          assetsCount: project.assets?.length ?? 0,
-        });
-      }
-      setState(
-        hasAnyClips
-          ? { status: 'black', url: null, mode: 'black' }
-          : { status: 'placeholder', url: null, mode: 'placeholder' }
-      );
-      return () => {
-        cancelled = true;
-      };
-    }
+        if (!earliest) {
+          return hasAnyClips ? { status: 'black' } : { status: 'placeholder' };
+        }
 
-    if (!startsAtZero) {
-      if (import.meta.env?.DEV) {
-        console.debug('[useProjectThumbnail] earliest visual clip does not start at 0', {
-          projectId: project.id,
-          startSec: getClipStartSec(earliestVisual.clip),
-        });
-      }
-      setState({ status: 'black', url: null, mode: 'black' });
-      return () => {
-        cancelled = true;
-      };
-    }
+        const startsAtZero = (earliest.clip.startSec ?? 0) <= 0.001;
+        if (!startsAtZero) {
+          return { status: 'black' };
+        }
 
-    setState({ status: 'loading', url: null, mode: 'black' });
+        let objectUrl: string | null = null;
+        try {
+          const file = await loadMediaFile(project.id, earliest.asset.id);
+          if (!file) return { status: 'black' };
 
-    const { clip, asset } = earliestVisual;
-    const inPointSec = getClipInSec(clip);
-
-    (async () => {
-      try {
-        const file = await loadMediaFile(project.id, asset.id);
-        if (cancelled) return;
-
-        if (!file) {
-          if (import.meta.env?.DEV) {
-            console.debug('[useProjectThumbnail] loadMediaFile returned null/empty', {
-              projectId: project.id,
-              assetId: asset.id,
-            });
+          if (earliest.asset.type === 'image') {
+            const dataUrl = await fileToDataUrl(file);
+            return { status: 'ready', url: dataUrl };
           }
-          setState({ status: 'black', url: null, mode: 'black' });
-          return;
-        }
 
-        if (asset.type === 'image') {
-          const dataUrl = await fileToDataUrl(file);
-          if (cancelled) return;
-          THUMBNAIL_CACHE.set(cacheKey, { url: dataUrl, kind: 'image' });
-          setState({ status: 'ready', url: dataUrl, mode: 'image' });
-          return;
+          const mimeType =
+            earliest.asset.mimeType && earliest.asset.mimeType !== 'application/octet-stream'
+              ? earliest.asset.mimeType
+              : file.type && file.type !== 'application/octet-stream'
+                ? file.type
+                : '';
+          const playableBlob = mimeType ? new Blob([file], { type: mimeType }) : file;
+          objectUrl = URL.createObjectURL(playableBlob);
+          const frameUrl = await captureVideoFrameDataUrl(
+            objectUrl,
+            earliest.clip.inPointSec ?? 0
+          );
+          return { status: 'ready', url: frameUrl };
+        } catch {
+          return { status: 'black' };
+        } finally {
+          if (objectUrl) {
+            URL.revokeObjectURL(objectUrl);
+          }
         }
+      })()
+        .then((result) => {
+          IN_FLIGHT.delete(cacheKey);
+          setCache(cacheKey, result);
+          return result;
+        })
+        .catch(() => {
+          IN_FLIGHT.delete(cacheKey);
+          const fallback: CachedThumbnail = { status: 'black' };
+          setCache(cacheKey, fallback);
+          return fallback;
+        });
 
-        objectUrl = URL.createObjectURL(file);
-        const frameUrl = await captureVideoFrameDataUrl(objectUrl, inPointSec);
-        if (cancelled) return;
+      IN_FLIGHT.set(cacheKey, promise);
+    }
 
-        THUMBNAIL_CACHE.set(cacheKey, { url: frameUrl, kind: 'video' });
-        setState({ status: 'ready', url: frameUrl, mode: 'image' });
-      } catch (err) {
-        if (import.meta.env?.DEV) {
-          console.debug('[useProjectThumbnail] capture failed', {
-            projectId: project.id,
-            assetId: asset.id,
-            err,
-          });
-        }
-        if (!cancelled) {
-          setState({ status: 'black', url: null, mode: 'black' });
-        }
-      } finally {
-        if (objectUrl) {
-          URL.revokeObjectURL(objectUrl);
-          objectUrl = null;
-        }
+    promise.then((result) => {
+      if (cancelled) return;
+
+      if (result.status === 'ready') {
+        setState(toState(result));
+        return;
       }
-    })();
+
+      setState((prev) => {
+        if (prev.status === 'ready' && prev.url) {
+          return prev;
+        }
+        return toState(result);
+      });
+    });
 
     return () => {
       cancelled = true;
-      if (objectUrl) {
-        URL.revokeObjectURL(objectUrl);
-        objectUrl = null;
-      }
     };
-  }, [cacheKey, earliestVisual, hasAnyClips, project.id, project.assets?.length, allClips.length, startsAtZero]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cacheKey]);
 
   return state;
 }

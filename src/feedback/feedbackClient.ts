@@ -1,11 +1,18 @@
 import type { FeedbackEntry } from '../dashboard/types';
+import {
+  decryptWebhookUrlWithDetails,
+  getConfiguredEncryptedWebhook,
+} from './feedbackCrypto';
 
 export const FEEDBACK_LOG_STORAGE_KEY = 'vertex.feedbackLog';
 export const FEEDBACK_COUNT_STORAGE_KEY = 'vertex.feedbackSubmittedCount';
+export const DEV_UNLIMITED_FEEDBACK_STORAGE_KEY = 'vertex.devUnlimitedFeedback';
 export const MAX_FEEDBACK_SUBMISSIONS = 3;
 export const MAX_FEEDBACK_WORDS = 400;
 
 const MAX_FEEDBACK_LOG = 50;
+const REQUEST_TIMEOUT_MS = 8000;
+const MAX_RETRIES = 1;
 
 export interface SubmitFeedbackInput {
   message: string;
@@ -17,6 +24,46 @@ export interface SubmitFeedbackResult {
   error?: string;
   entry: FeedbackEntry;
   remaining: number;
+}
+
+export function isDevEnvironment(): boolean {
+  return Boolean(
+    typeof import.meta !== 'undefined' &&
+      (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+  );
+}
+
+export function isDevUnlimitedFeedbackEnabled(): boolean {
+  if (!isDevEnvironment()) return false;
+  try {
+    if (typeof localStorage === 'undefined') return false;
+    return localStorage.getItem(DEV_UNLIMITED_FEEDBACK_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setDevUnlimitedFeedbackEnabled(enabled: boolean): void {
+  if (!isDevEnvironment()) return;
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (enabled) {
+      localStorage.setItem(DEV_UNLIMITED_FEEDBACK_STORAGE_KEY, '1');
+    } else {
+      localStorage.removeItem(DEV_UNLIMITED_FEEDBACK_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage write issues
+  }
+}
+
+export function resetFeedbackSubmissionCount(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(FEEDBACK_COUNT_STORAGE_KEY, '0');
+  } catch {
+    // Ignore storage write issues
+  }
 }
 
 export function countFeedbackWords(text: string): number {
@@ -49,15 +96,17 @@ export function getFeedbackSubmissionCount(): number {
 }
 
 export function getRemainingFeedbackSubmissions(): number {
+  if (isDevUnlimitedFeedbackEnabled()) {
+    return Number.POSITIVE_INFINITY;
+  }
   return Math.max(0, MAX_FEEDBACK_SUBMISSIONS - getFeedbackSubmissionCount());
 }
 
 function incrementFeedbackSubmissionCount(): number {
   const next = getFeedbackSubmissionCount() + 1;
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(FEEDBACK_COUNT_STORAGE_KEY, String(next));
-    }
+    if (typeof localStorage === 'undefined') return next;
+    localStorage.setItem(FEEDBACK_COUNT_STORAGE_KEY, String(next));
   } catch {
     // Ignore storage write issues
   }
@@ -92,15 +141,104 @@ export function saveFeedbackLog(entries: FeedbackEntry[]): void {
       JSON.stringify(entries.slice(0, MAX_FEEDBACK_LOG))
     );
   } catch {
-    // Ignore storage failures in private mode or restricted environments
+    // Ignore storage failures
   }
+}
+
+function buildDeliveryPayload(
+  url: string,
+  entry: FeedbackEntry
+): Record<string, unknown> {
+  const isDiscord =
+    /https?:\/\/(ptb\.|canary\.)?discord(app)?\.com\/api\/webhooks\//i.test(url);
+
+  if (isDiscord) {
+    const wordCount = countFeedbackWords(entry.message);
+    const fields: Array<{ name: string; value: string; inline?: boolean }> = [];
+
+    if (entry.email) {
+      fields.push({
+        name: 'From',
+        value: entry.email.slice(0, 256),
+        inline: true,
+      });
+    }
+
+    fields.push({
+      name: 'Words',
+      value: `${wordCount} / ${MAX_FEEDBACK_WORDS}`,
+      inline: true,
+    });
+
+    return {
+      embeds: [
+        {
+          title: 'VERTEX Feedback',
+          description: entry.message.slice(0, 4096),
+          color: 0x18a5bd,
+          fields,
+          timestamp: new Date(entry.createdAt).toISOString(),
+          footer: {
+            text: 'VERTEX Editor · Feedback Log',
+          },
+        },
+      ],
+    };
+  }
+
+  return {
+    source: 'VERTEX Dashboard',
+    message: entry.message,
+    email: entry.email,
+    createdAt: entry.createdAt,
+  };
+}
+
+async function postJsonWithRetry(
+  url: string,
+  payload: Record<string, unknown>,
+  retries: number = MAX_RETRIES
+): Promise<{ ok: boolean; error?: string }> {
+  let lastError = 'Delivery failed';
+
+  for (let attempt = 0; attempt <= retries; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+
+      if (response.ok) return { ok: true };
+      lastError = `Endpoint responded with HTTP ${response.status}`;
+    } catch (err) {
+      clearTimeout(timer);
+      if (err instanceof Error && err.name === 'AbortError') {
+        lastError = `Request timed out after ${REQUEST_TIMEOUT_MS}ms`;
+      } else {
+        const msg =
+          err instanceof Error ? err.message : 'Network error sending feedback';
+        lastError = `${msg} (check CORS / endpoint reachability)`;
+      }
+    }
+  }
+
+  return { ok: false, error: lastError };
 }
 
 export async function submitFeedback(
   input: SubmitFeedbackInput
 ): Promise<SubmitFeedbackResult> {
-  if (getFeedbackSubmissionCount() >= MAX_FEEDBACK_SUBMISSIONS) {
-    throw new Error(`Feedback limit reached (${MAX_FEEDBACK_SUBMISSIONS} maximum per user).`);
+  const unlimited = isDevUnlimitedFeedbackEnabled();
+  if (!unlimited && getFeedbackSubmissionCount() >= MAX_FEEDBACK_SUBMISSIONS) {
+    throw new Error(
+      `Feedback limit reached (${MAX_FEEDBACK_SUBMISSIONS} maximum per user).`
+    );
   }
 
   const trimmedMessage = input.message.trim();
@@ -115,15 +253,33 @@ export async function submitFeedback(
     );
   }
 
-  const trimmedEmail = input.email?.trim() || undefined;
   const entry: FeedbackEntry = {
     id: createFeedbackId(),
     message: trimmedMessage,
-    email: trimmedEmail,
+    email: input.email?.trim() || undefined,
     createdAt: Date.now(),
     delivered: false,
-    deliveryError: 'Webhook paused for now; saved locally',
   };
+
+  const encryptedPayload = getConfiguredEncryptedWebhook();
+  const decrypted = await decryptWebhookUrlWithDetails(encryptedPayload);
+
+  if (decrypted.url) {
+    const payload = buildDeliveryPayload(decrypted.url, entry);
+    const result = await postJsonWithRetry(decrypted.url, payload, MAX_RETRIES);
+    entry.delivered = result.ok;
+    if (!result.ok) {
+      entry.deliveryError = result.error;
+    }
+  } else if (decrypted.reason === 'decrypt_failed') {
+    entry.deliveryError = 'Unable to decrypt endpoint configuration';
+  } else if (decrypted.reason === 'malformed') {
+    entry.deliveryError = 'Invalid endpoint token format';
+  } else if (decrypted.reason === 'invalid_scheme') {
+    entry.deliveryError = 'Endpoint URL must start with http:// or https://';
+  } else {
+    entry.deliveryError = 'Endpoint not configured';
+  }
 
   incrementFeedbackSubmissionCount();
 
@@ -132,7 +288,7 @@ export async function submitFeedback(
   saveFeedbackLog(nextLog);
 
   return {
-    delivered: false,
+    delivered: entry.delivered,
     error: entry.deliveryError,
     entry,
     remaining: getRemainingFeedbackSubmissions(),
