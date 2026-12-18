@@ -1,14 +1,16 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import type {
-  FeedbackEntry,
-  NotificationItem,
-} from './types';
+import React, { useEffect, useState } from 'react';
+import type { NotificationItem } from './types';
+import { HELP_SECTIONS } from './mockDashboardData';
+import { VertexLogo } from './branding/VertexLogo';
+import { useNotifications } from '../notifications/useNotifications';
 import {
-  DEFAULT_NOTIFICATIONS,
-  FEEDBACK_STORAGE_KEY,
-  FEEDBACK_WEBHOOK_URL,
-  HELP_SECTIONS,
-} from './mockDashboardData';
+  countFeedbackWords,
+  getRemainingFeedbackSubmissions,
+  loadFeedbackLog,
+  MAX_FEEDBACK_SUBMISSIONS,
+  MAX_FEEDBACK_WORDS,
+  submitFeedback,
+} from '../feedback/feedbackClient';
 
 export interface DashboardTopbarProps {
   notifications?: NotificationItem[];
@@ -17,14 +19,14 @@ export interface DashboardTopbarProps {
 type OpenPanel = 'notifications' | 'help' | 'feedback' | null;
 
 const BellIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
     <path d="M13.73 21a2 2 0 0 1-3.46 0" />
   </svg>
 );
 
 const HelpIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <circle cx="12" cy="12" r="10" />
     <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
     <line x1="12" y1="17" x2="12.01" y2="17" />
@@ -32,51 +34,58 @@ const HelpIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
 );
 
 const FeedbackIcon: React.FC<{ size?: number }> = ({ size = 16 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
   </svg>
 );
 
 const CloseIcon: React.FC<{ size?: number }> = ({ size = 14 }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     <line x1="18" y1="6" x2="6" y2="18" />
     <line x1="6" y1="6" x2="18" y2="18" />
   </svg>
 );
 
-function loadFeedbackLog(): FeedbackEntry[] {
-  try {
-    const raw = localStorage.getItem(FEEDBACK_STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as FeedbackEntry[];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
-}
-
-function saveFeedbackLog(entries: FeedbackEntry[]): void {
-  try {
-    localStorage.setItem(FEEDBACK_STORAGE_KEY, JSON.stringify(entries.slice(0, 50)));
-  } catch {
-    // Ignore storage failures (private mode etc.)
-  }
-}
-
 export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
-  notifications = DEFAULT_NOTIFICATIONS,
+  notifications: initialOverride,
 }) => {
   const [openPanel, setOpenPanel] = useState<OpenPanel>(null);
-  const [items, setItems] = useState<NotificationItem[]>(notifications);
+  const {
+    notifications: storeNotifications,
+    unreadCount,
+    sendNotification,
+    markRead,
+    markAllRead,
+    clear,
+  } = useNotifications();
+
+  const [overrideActive, setOverrideActive] = useState(
+    Boolean(initialOverride && initialOverride.length > 0)
+  );
+  const [overrideItems, setOverrideItems] = useState<NotificationItem[]>(
+    initialOverride ?? []
+  );
+
+  useEffect(() => {
+    if (initialOverride && initialOverride.length > 0) {
+      setOverrideItems(initialOverride);
+      setOverrideActive(true);
+    }
+  }, [initialOverride]);
+
+  const displayedNotifications = overrideActive ? overrideItems : storeNotifications;
+  const displayedUnreadCount = overrideActive
+    ? overrideItems.filter((n) => !n.read).length
+    : unreadCount;
+
   const [feedbackMessage, setFeedbackMessage] = useState('');
   const [feedbackEmail, setFeedbackEmail] = useState('');
   const [sendingFeedback, setSendingFeedback] = useState(false);
-  const [feedbackLog, setFeedbackLog] = useState<FeedbackEntry[]>(() => loadFeedbackLog());
+  const [feedbackLog, setFeedbackLog] = useState(() => loadFeedbackLog());
+  const [remainingFeedback, setRemainingFeedback] = useState(() =>
+    getRemainingFeedbackSubmissions()
+  );
   const [feedbackStatus, setFeedbackStatus] = useState<string | null>(null);
-
-  useEffect(() => {
-    setItems(notifications);
-  }, [notifications]);
 
   useEffect(() => {
     if (!openPanel) return;
@@ -87,70 +96,76 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [openPanel]);
 
-  const unreadCount = useMemo(() => items.filter((n) => !n.read).length, [items]);
-
   const togglePanel = (panel: Exclude<OpenPanel, null>) => {
     setOpenPanel((prev) => (prev === panel ? null : panel));
   };
 
-  const markAllRead = () => {
-    setItems((prev) => prev.map((n) => ({ ...n, read: true })));
+  const handleNotificationClick = (item: NotificationItem) => {
+    if (overrideActive) {
+      setOverrideItems((prev) =>
+        prev.map((n) => (n.id === item.id ? { ...n, read: true } : n))
+      );
+    }
+    markRead(item.id);
   };
+
+  const handleMarkAllRead = () => {
+    if (overrideActive) {
+      setOverrideItems((prev) => prev.map((n) => ({ ...n, read: true })));
+    }
+    markAllRead();
+  };
+
+  const handleClearNotifications = () => {
+    if (overrideActive) {
+      setOverrideItems([]);
+      setOverrideActive(false);
+    }
+    clear();
+  };
+
+  const wordCount = countFeedbackWords(feedbackMessage);
+  const overWordLimit = wordCount > MAX_FEEDBACK_WORDS;
+  const limitReached = remainingFeedback <= 0;
 
   const handleSendFeedback = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = feedbackMessage.trim();
-    if (!trimmed || sendingFeedback) return;
+    if (!trimmed || sendingFeedback || limitReached || overWordLimit) return;
 
     setSendingFeedback(true);
     setFeedbackStatus(null);
 
-    const entry: FeedbackEntry = {
-      id: crypto.randomUUID(),
-      message: trimmed,
-      email: feedbackEmail.trim() || undefined,
-      createdAt: Date.now(),
-      delivered: false,
-    };
-
-    if (FEEDBACK_WEBHOOK_URL) {
-      try {
-        const res = await fetch(FEEDBACK_WEBHOOK_URL, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            source: 'VERTEX Dashboard',
-            message: entry.message,
-            email: entry.email,
-            createdAt: entry.createdAt,
-          }),
-        });
-        if (!res.ok) throw new Error(`Webhook responded ${res.status}`);
-        entry.delivered = true;
-      } catch (err) {
-        entry.deliveryError = err instanceof Error ? err.message : 'Webhook delivery failed';
-      }
+    try {
+      const result = await submitFeedback({
+        message: trimmed,
+        email: feedbackEmail,
+      });
+      setFeedbackLog(loadFeedbackLog());
+      setRemainingFeedback(result.remaining);
+      setFeedbackMessage('');
+      setFeedbackEmail('');
+      setFeedbackStatus('Feedback saved to local log.');
+    } catch (err) {
+      setRemainingFeedback(getRemainingFeedbackSubmissions());
+      setFeedbackStatus(
+        err instanceof Error ? err.message : 'Unable to save feedback.'
+      );
+    } finally {
+      setSendingFeedback(false);
     }
-
-    const nextLog = [entry, ...feedbackLog];
-    setFeedbackLog(nextLog);
-    saveFeedbackLog(nextLog);
-
-    setFeedbackMessage('');
-    setFeedbackEmail('');
-    setSendingFeedback(false);
-    setFeedbackStatus(
-      entry.delivered
-        ? 'Feedback sent to webhook and logged locally.'
-        : 'Feedback saved to local log (webhook not configured or delivery failed).'
-    );
   };
+
+  const isDevMode = Boolean(
+    typeof import.meta !== 'undefined' &&
+      (import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV
+  );
 
   return (
     <>
       <header className="dashboard-topbar">
         <div className="dashboard-brand" aria-label="VERTEX">
-          VERTEX
+          <VertexLogo size={32} withWordmark />
         </div>
 
         <div className="dashboard-topbar-right">
@@ -162,8 +177,8 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
             onClick={() => togglePanel('notifications')}
           >
             <BellIcon />
-            {unreadCount > 0 && (
-              <span className="dashboard-badge-dot">{unreadCount}</span>
+            {displayedUnreadCount > 0 && (
+              <span className="dashboard-badge-dot">{displayedUnreadCount}</span>
             )}
           </button>
 
@@ -201,14 +216,38 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
             >
               <div className="dashboard-popover-header">
                 <strong>Notifications</strong>
-                <div style={{ display: 'flex', gap: 6 }}>
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  {isDevMode && (
+                    <button
+                      type="button"
+                      className="btn-ghost btn-xs"
+                      onClick={() =>
+                        sendNotification({
+                          title: 'Exported video was completed',
+                          message: 'Sample export completed notification dispatched via store.',
+                          kind: 'export',
+                          source: 'dev-test',
+                        })
+                      }
+                    >
+                      Test export
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="btn-ghost btn-xs"
-                    onClick={markAllRead}
-                    disabled={unreadCount === 0}
+                    onClick={handleMarkAllRead}
+                    disabled={displayedUnreadCount === 0}
                   >
                     Mark all read
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-ghost btn-xs"
+                    onClick={handleClearNotifications}
+                    disabled={displayedNotifications.length === 0}
+                  >
+                    Clear
                   </button>
                   <button
                     type="button"
@@ -221,18 +260,28 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                 </div>
               </div>
 
-              {items.length === 0 ? (
+              {displayedNotifications.length === 0 ? (
                 <div className="dashboard-empty">No notifications.</div>
               ) : (
-                items.map((n) => (
+                displayedNotifications.map((n) => (
                   <div
                     key={n.id}
+                    role="button"
+                    tabIndex={0}
                     className={`dashboard-notification-item ${n.read ? '' : 'unread'}`}
+                    onClick={() => handleNotificationClick(n)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        handleNotificationClick(n);
+                      }
+                    }}
                   >
                     <div className="dashboard-notification-title">{n.title}</div>
                     <div className="dashboard-notification-msg">{n.message}</div>
                     <div className="dashboard-notification-time">
                       {new Date(n.createdAt).toLocaleString()}
+                      {n.source ? ` · ${n.source}` : ''}
                     </div>
                   </div>
                 ))
@@ -295,15 +344,35 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
               </button>
             </div>
 
+            <div className="dashboard-card-meta">
+              Submissions remaining: {remainingFeedback} of {MAX_FEEDBACK_SUBMISSIONS}
+            </div>
+
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
               Message
               <textarea
+                className="dashboard-feedback-textarea"
                 value={feedbackMessage}
                 onChange={(e) => setFeedbackMessage(e.target.value)}
-                placeholder="Tell us what worked, what did not, or what feature you want next..."
+                placeholder="Tell us what worked, what did not, or what feature you want next (up to 400 words)..."
+                disabled={limitReached || sendingFeedback}
                 required
               />
             </label>
+
+            <div
+              className="dashboard-card-meta"
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                color: overWordLimit ? 'var(--danger, #f87171)' : undefined,
+              }}
+            >
+              <span>
+                {wordCount} / {MAX_FEEDBACK_WORDS} words
+              </span>
+              {overWordLimit && <span>Max 400 words</span>}
+            </div>
 
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
               Email (optional)
@@ -312,14 +381,9 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                 value={feedbackEmail}
                 onChange={(e) => setFeedbackEmail(e.target.value)}
                 placeholder="you@example.com"
+                disabled={limitReached || sendingFeedback}
               />
             </label>
-
-            <p className="dashboard-note">
-              Static-site webhook note: any client-side webhook URL is exposed in the browser bundle.
-              Do not embed secrets in VITE_* env vars; use a server-side proxy in production.
-              Current webhook URL: {FEEDBACK_WEBHOOK_URL ? 'configured via VITE_FEEDBACK_WEBHOOK_URL' : 'not configured (local log only)'}.
-            </p>
 
             {feedbackStatus && (
               <div className="dashboard-card-meta">{feedbackStatus}</div>
@@ -329,9 +393,20 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
               <button
                 type="submit"
                 className="btn-primary btn-sm"
-                disabled={sendingFeedback || !feedbackMessage.trim()}
+                disabled={
+                  sendingFeedback ||
+                  limitReached ||
+                  overWordLimit ||
+                  !feedbackMessage.trim()
+                }
               >
-                {sendingFeedback ? 'Sending...' : 'Submit Feedback'}
+                {limitReached
+                  ? 'Limit Reached (3/3)'
+                  : overWordLimit
+                    ? 'Over 400 Words'
+                    : sendingFeedback
+                      ? 'Saving...'
+                      : 'Submit Feedback'}
               </button>
               <button
                 type="button"
@@ -354,8 +429,7 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                     <div key={entry.id} className="dashboard-feedback-entry">
                       <div>{entry.message}</div>
                       <div className="dashboard-card-meta">
-                        {new Date(entry.createdAt).toLocaleString()} ·{' '}
-                        {entry.delivered ? 'webhook delivered' : entry.deliveryError ? `webhook error: ${entry.deliveryError}` : 'local only'}
+                        {new Date(entry.createdAt).toLocaleString()} · saved locally
                       </div>
                     </div>
                   ))

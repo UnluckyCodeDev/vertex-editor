@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import type { VideoProject } from '../types/project';
 import { DashboardShell } from '../dashboard/DashboardShell';
+import { getNotifications } from '../notifications/notificationStore';
 import type {
     ExportItem,
     ProjectPresetKind,
@@ -26,5 +27,9 @@ export interface DashboardProps {
 }
 
 export const Dashboard: React.FC<DashboardProps> = (props) => {
+    useEffect(() => {
+        getNotifications();
+    }, []);
+
     return <DashboardShell {...props} />;
 };

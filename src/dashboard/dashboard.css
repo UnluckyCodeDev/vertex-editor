@@ -146,8 +146,27 @@
   gap: 4px;
 }
 
+.dashboard-modal {
+  max-height: 90vh;
+  overflow-y: auto;
+}
+
+.dashboard-feedback-textarea {
+  resize: vertical;
+  min-height: 96px;
+  max-height: 240px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .dashboard-notification-item.unread {
   border-color: rgba(24, 165, 189, 0.55);
+  cursor: pointer;
+}
+
+.dashboard-notification-item.unread:hover {
+  background: var(--bg-hover);
 }
 
 .dashboard-notification-title {
@@ -770,5 +789,254 @@
   }
   .dashboard-main {
     padding: 16px;
+  }
+}
+
+/* ==========================================================================
+   Home Tab Refinement (WeVideo-parity scale, spacing, thumbnails & modal)
+   ========================================================================== */
+
+.dashboard-home-tab {
+  gap: 32px;
+  padding-bottom: 16px;
+}
+
+.dashboard-home-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 4px 0;
+}
+
+.dashboard-home-section-header {
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 4px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(24, 165, 189, 0.16);
+}
+
+.dashboard-home-section-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.dashboard-home-section-header h3 {
+  margin: 0;
+  font-size: 1.32rem;
+  font-weight: 750;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  line-height: 1.2;
+}
+
+.dashboard-home-section-rule {
+  display: block;
+  width: 56px;
+  height: 2px;
+  border-radius: 999px;
+  background: var(--accent);
+}
+
+.dashboard-home-section-link {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--accent);
+  padding: 6px 12px;
+}
+
+.dashboard-home-section-link:hover {
+  background: var(--accent-soft);
+  color: var(--text-primary);
+}
+
+/* Quick actions */
+.dashboard-home-quick-actions {
+  grid-template-columns: repeat(auto-fill, minmax(225px, 1fr));
+  gap: 16px;
+}
+
+.dashboard-home-quick-action-btn {
+  padding: 18px 20px;
+  gap: 10px;
+  min-height: 128px;
+  background: linear-gradient(180deg, var(--bg-surface) 0%, rgba(16, 24, 37, 0.94) 100%);
+  border-radius: var(--radius-md);
+  transition: transform 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+
+.dashboard-home-quick-action-btn:hover {
+  transform: translateY(-1px);
+  border-color: var(--accent);
+  background: var(--bg-elevated);
+}
+
+.dashboard-home-quick-action-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  border: 1px solid rgba(24, 165, 189, 0.32);
+  color: var(--accent);
+}
+
+.dashboard-home-quick-action-label {
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dashboard-home-quick-action-desc {
+  font-size: 0.8rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+/* Quick templates strip */
+.dashboard-home-template-strip {
+  gap: 18px;
+  padding-bottom: 8px;
+}
+
+.dashboard-home-template-card {
+  flex: 0 0 268px;
+  transition: transform 0.14s ease, border-color 0.14s ease;
+}
+
+.dashboard-home-template-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(24, 165, 189, 0.55);
+}
+
+.dashboard-home-template-preview {
+  height: 142px;
+  padding: 14px 16px;
+  font-size: 1rem;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+}
+
+.dashboard-home-template-meta {
+  padding: 12px 14px;
+  gap: 4px;
+}
+
+.dashboard-home-template-title {
+  font-size: 0.9rem;
+  font-weight: 700;
+}
+
+.dashboard-home-template-cat {
+  font-size: 0.76rem;
+}
+
+/* Recent projects grid & first-frame thumbnails */
+.dashboard-home-card-grid {
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 18px;
+}
+
+.dashboard-home-project-card {
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.dashboard-home-project-card:hover {
+  border-color: var(--border-strong);
+}
+
+.dashboard-home-card-thumb {
+  height: 162px;
+  padding: 0;
+  overflow: hidden;
+  background: linear-gradient(135deg, #141c28, #1c2635);
+}
+
+.dashboard-home-card-thumb.is-black {
+  background: #000000;
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.dashboard-home-thumb-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.dashboard-home-thumb-black-label {
+  width: 100%;
+  height: 100%;
+  display: block;
+  background: #000000;
+}
+
+/* Two-step delete confirmation modal */
+.dashboard-confirm-modal {
+  width: 420px;
+  padding: 20px;
+  gap: 14px;
+}
+
+.dashboard-confirm-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.dashboard-confirm-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(217, 72, 95, 0.16);
+  border: 1px solid rgba(217, 72, 95, 0.4);
+  color: #ff94a5;
+  flex: 0 0 auto;
+}
+
+.dashboard-confirm-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.dashboard-confirm-body {
+  margin: 0;
+  font-size: 0.86rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.dashboard-confirm-project-name {
+  color: var(--text-primary);
+  word-break: break-word;
+}
+
+.dashboard-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@media (max-width: 900px) {
+  .dashboard-home-tab {
+    gap: 28px;
+  }
+
+  .dashboard-home-template-card {
+    flex: 0 0 230px;
+  }
+
+  .dashboard-home-card-thumb {
+    height: 148px;
   }
 }

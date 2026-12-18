@@ -1,7 +1,9 @@
- import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { VideoProject } from '../../types/project';
-import type { ProjectPresetKind } from '../types';
+import type { ProjectPresetKind, QuickActionItem } from '../types';
 import { QUICK_ACTIONS, QUICK_TEMPLATES } from '../mockDashboardData';
+import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
+import { useProjectThumbnail } from '../useProjectThumbnail';
 
 export interface HomeTabProps {
   projects: VideoProject[];
@@ -11,7 +13,117 @@ export interface HomeTabProps {
   onDeleteProject: (id: string) => void;
   onCreatePreset: (preset: ProjectPresetKind) => void;
   onNavigateToProjects: () => void;
+  onNavigateToTemplates?: () => void;
 }
+
+const QuickActionIcon: React.FC<{ kind: QuickActionItem['kind'] }> = ({ kind }) => {
+  switch (kind) {
+    case 'video':
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2" y="5" width="15" height="14" rx="2.5" />
+          <polygon points="17 9 22 6.5 22 17.5 17 15" />
+        </svg>
+      );
+    case 'recording':
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="8" />
+          <circle cx="12" cy="12" r="3.2" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'podcast':
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="9" y="3" width="6" height="11" rx="3" />
+          <path d="M5 11a7 7 0 0 0 14 0" />
+          <line x1="12" y1="18" x2="12" y2="21" />
+          <line x1="8.5" y1="21" x2="15.5" y2="21" />
+        </svg>
+      );
+    case 'storyboard':
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="3" y="4" width="8" height="7" rx="1.5" />
+          <rect x="13" y="4" width="8" height="7" rx="1.5" />
+          <rect x="3" y="13" width="8" height="7" rx="1.5" />
+          <rect x="13" y="13" width="8" height="7" rx="1.5" />
+        </svg>
+      );
+    case 'upload':
+      return (
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+          <polyline points="17 8 12 3 7 8" />
+          <line x1="12" y1="3" x2="12" y2="15" />
+        </svg>
+      );
+  }
+};
+
+interface RecentProjectCardProps {
+  project: VideoProject;
+  onOpenProject: (project: VideoProject) => void;
+  onRequestDelete: (project: VideoProject) => void;
+}
+
+const RecentProjectCard: React.FC<RecentProjectCardProps> = ({
+  project,
+  onOpenProject,
+  onRequestDelete,
+}) => {
+  const thumbnail = useProjectThumbnail(project);
+
+  return (
+    <div className="dashboard-card dashboard-home-project-card">
+      <div
+        className={`dashboard-card-thumb dashboard-home-card-thumb ${
+          thumbnail.mode === 'black' ? 'is-black' : ''
+        }`}
+      >
+        {thumbnail.status === 'ready' && thumbnail.url ? (
+          <img
+            src={thumbnail.url}
+            alt={`${project.name} first frame`}
+            className="dashboard-home-thumb-img"
+            loading="lazy"
+          />
+        ) : thumbnail.mode === 'black' ? (
+          <span className="dashboard-home-thumb-black-label" aria-hidden="true" />
+        ) : (
+          <span>
+            {project.aspectRatio} · {project.assets.length} assets
+          </span>
+        )}
+      </div>
+
+      <div className="dashboard-card-body">
+        <h4 className="dashboard-card-title" title={project.name}>
+          {project.name}
+        </h4>
+        <div className="dashboard-card-meta">
+          Modified {new Date(project.updatedAt).toLocaleString()}
+        </div>
+        <div className="dashboard-card-actions">
+          <button
+            type="button"
+            className="btn-primary btn-sm"
+            onClick={() => onOpenProject(project)}
+          >
+            Edit
+          </button>
+          <button
+            type="button"
+            className="btn-danger btn-sm"
+            onClick={() => onRequestDelete(project)}
+          >
+            Delete
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 export const HomeTab: React.FC<HomeTabProps> = ({
   projects,
@@ -21,15 +133,33 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onDeleteProject,
   onCreatePreset,
   onNavigateToProjects,
+  onNavigateToTemplates,
 }) => {
+  const [pendingDelete, setPendingDelete] = useState<VideoProject | null>(null);
+
   const recentProjects = useMemo(() => {
     return [...projects]
       .sort((a, b) => b.updatedAt - a.updatedAt)
       .slice(0, 10);
   }, [projects]);
 
+  const handleBrowseTemplates = () => {
+    if (onNavigateToTemplates) {
+      onNavigateToTemplates();
+    } else {
+      onNavigateToProjects();
+    }
+  };
+
+  const handleConfirmDelete = () => {
+    if (!pendingDelete) return;
+    const id = pendingDelete.id;
+    setPendingDelete(null);
+    onDeleteProject(id);
+  };
+
   return (
-    <div className="dashboard-tab">
+    <div className="dashboard-tab dashboard-home-tab">
       {resumeProject && (
         <div className="dashboard-resume-banner">
           <div>
@@ -57,16 +187,19 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       )}
 
-      <section>
-        <div className="dashboard-section-header">
-          <h3>Quick actions</h3>
+      <section className="dashboard-home-section">
+        <div className="dashboard-section-header dashboard-home-section-header">
+          <div className="dashboard-home-section-title-wrap">
+            <h3>Quick actions</h3>
+            <span className="dashboard-home-section-rule" aria-hidden="true" />
+          </div>
         </div>
-        <div className="dashboard-quick-actions">
+        <div className="dashboard-quick-actions dashboard-home-quick-actions">
           {QUICK_ACTIONS.map((action) => (
             <button
               key={action.id}
               type="button"
-              className="dashboard-quick-action-btn"
+              className="dashboard-quick-action-btn dashboard-home-quick-action-btn"
               onClick={() => {
                 if (action.kind === 'upload') {
                   onNavigateToProjects();
@@ -75,37 +208,52 @@ export const HomeTab: React.FC<HomeTabProps> = ({
                 }
               }}
             >
-              <span className="dashboard-quick-action-label">{action.label}</span>
-              <span className="dashboard-quick-action-desc">{action.description}</span>
+              <span className="dashboard-home-quick-action-icon" aria-hidden="true">
+                <QuickActionIcon kind={action.kind} />
+              </span>
+              <span className="dashboard-quick-action-label dashboard-home-quick-action-label">
+                {action.label}
+              </span>
+              <span className="dashboard-quick-action-desc dashboard-home-quick-action-desc">
+                {action.description}
+              </span>
             </button>
           ))}
         </div>
       </section>
 
-      <section>
-        <div className="dashboard-section-header">
-          <h3>Quick templates</h3>
+      <section className="dashboard-home-section">
+        <div className="dashboard-section-header dashboard-home-section-header">
+          <div className="dashboard-home-section-title-wrap">
+            <h3>Quick templates</h3>
+            <span className="dashboard-home-section-rule" aria-hidden="true" />
+          </div>
           <button
             type="button"
-            className="btn-ghost btn-xs"
-            onClick={onNavigateToProjects}
-            title="Open Templates tab from the sidebar"
+            className="btn-ghost btn-sm dashboard-home-section-link"
+            onClick={handleBrowseTemplates}
+            title="Browse all templates"
           >
             Browse
           </button>
         </div>
-        <div className="dashboard-template-strip">
+        <div className="dashboard-template-strip dashboard-home-template-strip">
           {QUICK_TEMPLATES.map((tpl) => (
-            <div key={tpl.id} className="dashboard-template-chip-card">
+            <div
+              key={tpl.id}
+              className="dashboard-template-chip-card dashboard-home-template-card"
+            >
               <div
-                className="dashboard-template-chip-preview"
+                className="dashboard-template-chip-preview dashboard-home-template-preview"
                 style={{ background: `linear-gradient(135deg, ${tpl.accent}, #111827)` }}
               >
                 {tpl.title}
               </div>
-              <div className="dashboard-template-chip-meta">
-                <span className="dashboard-template-chip-title">{tpl.title}</span>
-                <span className="dashboard-template-chip-cat">
+              <div className="dashboard-template-chip-meta dashboard-home-template-meta">
+                <span className="dashboard-template-chip-title dashboard-home-template-title">
+                  {tpl.title}
+                </span>
+                <span className="dashboard-template-chip-cat dashboard-home-template-cat">
                   {tpl.category} {tpl.durationLabel ? `· ${tpl.durationLabel}` : ''}
                 </span>
               </div>
@@ -114,15 +262,15 @@ export const HomeTab: React.FC<HomeTabProps> = ({
         </div>
       </section>
 
-      <section>
-        <div className="dashboard-section-header">
-          <h3>Recent Projects</h3>
-          <span>
-            Showing {recentProjects.length} of {projects.length} (max 10)
-          </span>
+      <section className="dashboard-home-section">
+        <div className="dashboard-section-header dashboard-home-section-header">
+          <div className="dashboard-home-section-title-wrap">
+            <h3>Recent Projects</h3>
+            <span className="dashboard-home-section-rule" aria-hidden="true" />
+          </div>
           <button
             type="button"
-            className="btn-ghost btn-xs"
+            className="btn-ghost btn-sm dashboard-home-section-link"
             onClick={onNavigateToProjects}
           >
             View all projects
@@ -134,41 +282,25 @@ export const HomeTab: React.FC<HomeTabProps> = ({
             No projects saved yet. Use Quick actions or Create to start a new project.
           </div>
         ) : (
-          <div className="dashboard-card-grid">
+          <div className="dashboard-card-grid dashboard-home-card-grid">
             {recentProjects.map((proj) => (
-              <div key={proj.id} className="dashboard-card">
-                <div className="dashboard-card-thumb">
-                  {proj.aspectRatio} · {proj.assets.length} assets
-                </div>
-                <div className="dashboard-card-body">
-                  <h4 className="dashboard-card-title" title={proj.name}>
-                    {proj.name}
-                  </h4>
-                  <div className="dashboard-card-meta">
-                    Modified {new Date(proj.updatedAt).toLocaleString()}
-                  </div>
-                  <div className="dashboard-card-actions">
-                    <button
-                      type="button"
-                      className="btn-primary btn-sm"
-                      onClick={() => onOpenProject(proj)}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      type="button"
-                      className="btn-danger btn-sm"
-                      onClick={() => onDeleteProject(proj.id)}
-                    >
-                      Delete
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <RecentProjectCard
+                key={proj.id}
+                project={proj}
+                onOpenProject={onOpenProject}
+                onRequestDelete={(project) => setPendingDelete(project)}
+              />
             ))}
           </div>
         )}
       </section>
+
+      <ConfirmDeleteModal
+        open={pendingDelete !== null}
+        projectName={pendingDelete?.name ?? ''}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={handleConfirmDelete}
+      />
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import type { MediaAsset, VideoProject } from '../types/project';
+import type { VertexNotification } from '../notifications/notificationStore';
 
 export type DashboardTabId =
   | 'home'
@@ -72,14 +73,7 @@ export interface ExportItem {
   status: 'completed' | 'processing' | 'failed';
 }
 
-export interface NotificationItem {
-  id: string;
-  title: string;
-  message: string;
-  createdAt: number;
-  read: boolean;
-  kind?: 'export' | 'system' | 'info';
-}
+export type NotificationItem = VertexNotification;
 
 export interface KeybindHelpItem {
   keys: string;

@@ -44,6 +44,10 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
     setActiveTab('projects');
   }, []);
 
+  const handleNavigateToTemplates = useCallback(() => {
+    setActiveTab('templates');
+  }, []);
+
   return (
     <div className="dashboard-shell">
       <DashboardTopbar />
@@ -65,6 +69,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
               onDeleteProject={onDeleteProject}
               onCreatePreset={handleCreatePreset}
               onNavigateToProjects={handleNavigateToProjects}
+              onNavigateToTemplates={handleNavigateToTemplates}
             />
           )}
 
