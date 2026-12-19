@@ -38,21 +38,47 @@ export interface TutorialGuide {
   title: string;
   description: string;
   durationLabel: string;
+  addedAt?: string;
   videoUrl?: string;
   thumbnailUrl?: string;
   chapters?: string[];
 }
 
+export type TemplateSource = 'builtin' | 'online' | 'community';
+
+export type TemplateCategory =
+  | 'All'
+  | 'Education'
+  | 'Intro'
+  | 'Promo'
+  | 'Tutorial'
+  | 'Social Media'
+  | 'Celebration'
+  | 'Demo'
+  | 'Influencer'
+  | 'Layout'
+  | 'Outro'
+  | 'Real Estate'
+  | 'Seasonal'
+  | 'Community'
+  | 'Meme';
+
 export interface TemplateItem {
   id: string;
   title: string;
   category: string;
-  source: 'builtin' | 'online';
+  source: TemplateSource;
   aspectRatio?: string;
   durationLabel?: string;
   author?: string;
   previewUrl?: string;
   description?: string;
+  /** Local or relative .vproj path (e.g. /templates/sample.vproj) for built-in templates. */
+  importUrl?: string;
+  /** Optional bundle size metadata in bytes (primarily from community manifests). */
+  sizeBytes?: number;
+  /** Source manifest URL for community templates. */
+  manifestUrl?: string;
 }
 
 export interface UploadItem {
@@ -92,17 +118,6 @@ export interface FeedbackEntry {
   createdAt: number;
   delivered: boolean;
   deliveryError?: string;
-}
-
-export interface TutorialGuide {
-  id: string;
-  title: string;
-  description: string;
-  durationLabel: string;
-  addedAt?: string;
-  videoUrl?: string;
-  thumbnailUrl?: string;
-  chapters?: string[];
 }
 
 export interface DashboardShellProps {

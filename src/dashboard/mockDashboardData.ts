@@ -8,7 +8,10 @@ import type {
   QuickTemplateItem,
   TemplateItem,
   TutorialGuide,
+  TemplateCategory,
 } from './types';
+
+export const SAMPLE_TEMPLATE_VPROJ_PATH = '/templates/sample.vproj';
 
 export const PRESET_OPTIONS: PresetOption[] = [
   {
@@ -91,83 +94,51 @@ export const TUTORIAL_GUIDES: TutorialGuide[] = [
   },
 ];
 
+const PUBLIC_BASE_URL: string =
+  typeof import.meta !== 'undefined' &&
+  typeof (import.meta as unknown as { env?: { BASE_URL?: string } }).env?.BASE_URL === 'string'
+    ? (import.meta as unknown as { env: { BASE_URL: string } }).env.BASE_URL
+    : '/';
+
+const publicAssetUrl = (relativePath: string): string => {
+  const normalizedBase = PUBLIC_BASE_URL.endsWith('/')
+    ? PUBLIC_BASE_URL
+    : `${PUBLIC_BASE_URL}/`;
+  return `${normalizedBase}${relativePath.replace(/^\/+/, '')}`;
+};
+
 export const BUILTIN_TEMPLATES: TemplateItem[] = [
-  {
-    id: 'tpl-1',
-    title: 'Video Vocab Card',
-    category: 'Education',
-    source: 'builtin',
-    aspectRatio: '16:9',
-    durationLabel: '00:20',
-    description: 'Title card with definition text and background footage slot.',
-  },
-  {
-    id: 'tpl-2',
-    title: 'Design Your Name',
-    category: 'Intro',
-    source: 'builtin',
-    aspectRatio: '16:9',
-    durationLabel: '00:12',
-    description: 'Bold animated name opener.',
-  },
-  {
-    id: 'tpl-3',
-    title: 'Animal Fact Sheet',
-    category: 'Education',
-    source: 'builtin',
-    aspectRatio: '16:9',
-    durationLabel: '00:30',
-    description: 'Image + fact text layout with caption overlay.',
-  },
-  {
-    id: 'tpl-4',
-    title: 'Science Explainer Video',
-    category: 'Tutorial',
-    source: 'builtin',
-    aspectRatio: '16:9',
-    durationLabel: '01:30',
-    description: 'Multi-section explainer with title and side notes.',
-  },
-  {
-    id: 'tpl-5',
-    title: 'Book Trailer',
-    category: 'Promo',
-    source: 'builtin',
-    aspectRatio: '16:9',
-    durationLabel: '00:45',
-    description: 'Cinematic title sequence with music-friendly pacing.',
-  },
-  {
-    id: 'tpl-6',
-    title: 'Ratio Remix Math Cook Show',
-    category: 'Social Media',
-    source: 'builtin',
-    aspectRatio: '9:16',
-    durationLabel: '00:35',
-    description: 'Vertical short-form layout with bold captions.',
-  },
+  { id: 'tpl-1', title: 'Animal Fact Sheet', category: 'Education', source: 'builtin', aspectRatio: '16:9', durationLabel: '00:30', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Animal_Fact_Sheet.png'), description: 'Image + fact text layout with caption overlay.', importUrl: publicAssetUrl('templates/Animal_Fact_Sheet.vproj') },
+  { id: 'tpl-2', title: 'Assignment Presentation', category: 'Education', source: 'builtin', aspectRatio: '16:9', durationLabel: '01:00', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Assignment_Presentation.png'), description: 'Structured slide and narration starter.', importUrl: publicAssetUrl('templates/Assignment_Presentation.vproj') },
+  { id: 'tpl-3', title: 'Book Trailer', category: 'Promo', source: 'builtin', aspectRatio: '16:9', durationLabel: '00:45', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Book_Trailer.png'), description: 'Cinematic title sequence with music-friendly pacing.', importUrl: publicAssetUrl('templates/Book_Trailer.vproj') },
+  { id: 'tpl-4', title: 'Design Your Name', category: 'Intro', source: 'builtin', aspectRatio: '16:9', durationLabel: '00:12', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Design_Your_Name.png'), description: 'Bold animated name opener.', importUrl: publicAssetUrl('templates/Design_Your_Name.vproj') },
+  { id: 'tpl-5', title: 'Main Template Card', category: 'Layout', source: 'builtin', aspectRatio: '16:9', durationLabel: '00:15', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Main_Template_Card.png'), description: 'Core VERTEX card layout for titles and callouts.', importUrl: publicAssetUrl('templates/Main_Template_Card.vproj') },
+  { id: 'tpl-6', title: 'Ratio Remix Math Cook Show', category: 'Social Media', source: 'builtin', aspectRatio: '9:16', durationLabel: '00:35', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Ratio_Remix_Math_Cook_Show.png'), description: 'Vertical short-form layout with bold captions.', importUrl: publicAssetUrl('templates/Ratio_Remix_Math_Cook_Show.vproj') },
+  { id: 'tpl-7', title: 'Science Explainer Video', category: 'Tutorial', source: 'builtin', aspectRatio: '16:9', durationLabel: '01:30', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Science_Explainer_Video.png'), description: 'Multi-section explainer with title and side notes.', importUrl: publicAssetUrl('templates/Science_Explainer_Video.vproj') },
+  { id: 'tpl-8', title: 'Sea Food Boil', category: 'Social Media', source: 'builtin', aspectRatio: '16:9', durationLabel: '00:40', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Sea_Food_Boil.png'), description: 'Fast-paced food showcase timeline.', importUrl: publicAssetUrl('templates/Sea_Food_Boil.vproj') },
+  { id: 'tpl-9', title: 'Video Vocab Card', category: 'Education', source: 'builtin', aspectRatio: '16:9', durationLabel: '00:20', author: 'VERTEX Community', previewUrl: publicAssetUrl('templates/Video_Vocab_Card.png'), description: 'Title card with definition text and background footage slot.', importUrl: publicAssetUrl('templates/Video_Vocab_Card.vproj') },
 ];
 
 export const ONLINE_TEMPLATE_PLACEHOLDERS: TemplateItem[] = [
   {
     id: 'online-1',
-    title: 'Community .vproj — School Announcement',
+    title: 'Community .vproj - School Announcement',
     category: 'Community',
     source: 'online',
     aspectRatio: '16:9',
     durationLabel: '00:25',
     author: 'VERTEX Community',
-    description: 'Online .vproj template browser placeholder item. Import/use hooks are stubbed for Phase 4.',
+    description: 'Legacy placeholder entry; superseded by community manifest fetch.',
   },
   {
     id: 'online-2',
-    title: 'Community .vproj — Event Recap',
+    title: 'Community .vproj - Event Recap',
     category: 'Community',
     source: 'online',
     aspectRatio: '16:9',
     durationLabel: '01:10',
     author: 'VERTEX Community',
-    description: 'Online .vproj template browser placeholder item.',
+    description: 'Legacy placeholder entry; superseded by community manifest fetch.',
   },
 ];
 
@@ -233,6 +204,30 @@ export const MOCK_EXPORTS: ExportItem[] = [
     status: 'completed',
   },
 ];
+
+export const COMMUNITY_TEMPLATES_MANIFEST_URL: string =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string> }).env
+      ?.VITE_COMMUNITY_TEMPLATES_MANIFEST_URL) ||
+  'https://raw.githubusercontent.com/POLTERGEIST0001/VERTEX-Community/main/manifest.json';
+
+export const TEMPLATE_CATEGORIES: readonly TemplateCategory[] = [
+  'All',
+  'Celebration',
+  'Demo',
+  'Education',
+  'Influencer',
+  'Intro',
+  'Layout',
+  'Meme',
+  'Outro',
+  'Promo',
+  'Real Estate',
+  'Seasonal',
+  'Social Media',
+  'Tutorial',
+  'Community',
+] as const;
 
 export const EXPORTS_STORAGE_KEY = 'vertex.exports';
 export const FEEDBACK_STORAGE_KEY = 'vertex.feedbackLog';

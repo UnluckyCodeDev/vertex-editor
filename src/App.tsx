@@ -14,6 +14,7 @@ import {
 import { importRawProjectBundle } from './storage/bundle';
 import type { VideoProject } from './types/project';
 import { Dashboard } from './components/Dashboard';
+import { BlockingOverlay } from './components/BlockingOverlay';
 import { EditorShell } from './components/EditorShell';
 import './App.css';
 
@@ -31,6 +32,7 @@ export function App() {
   const [exportProgress, setExportProgress] = useState<ExportProgress | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
+  const [blockingLabel, setBlockingLabel] = useState<string | null>(null);
   const abortControllerRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -50,11 +52,16 @@ export function App() {
   };
 
   const handleCreateProject = async (name: string) => {
-    const created = await saveProject(createDefaultProject(name));
-    await refreshProjects();
-    setActiveProject(created);
-    setResumeCandidate(null);
-    setScreen('editor');
+    setBlockingLabel('Creating project...');
+    try {
+      const created = await saveProject(createDefaultProject(name));
+      await refreshProjects();
+      setActiveProject(created);
+      setResumeCandidate(null);
+      setScreen('editor');
+    } finally {
+      setBlockingLabel(null);
+    }
   };
 
   const handleOpenProject = (project: VideoProject) => {
@@ -77,11 +84,16 @@ export function App() {
   };
 
   const handleImportProjectFile = async (file: File) => {
-    const imported = await importRawProjectBundle(file);
-    await refreshProjects();
-    setActiveProject(imported);
-    setResumeCandidate(null);
-    setScreen('editor');
+    setBlockingLabel('Importing project...');
+    try {
+      const imported = await importRawProjectBundle(file);
+      await refreshProjects();
+      setActiveProject(imported);
+      setResumeCandidate(null);
+      setScreen('editor');
+    } finally {
+      setBlockingLabel(null);
+    }
   };
 
   if (screen === 'editor' && activeProject) {
@@ -241,7 +253,9 @@ export function App() {
         onOpenProject={handleOpenProject}
         onDeleteProject={handleDeleteProject}
         onImportProjectFile={handleImportProjectFile}
+        onImportTemplateFile={handleImportProjectFile}
       />
+      <BlockingOverlay open={blockingLabel !== null} label={blockingLabel ?? 'Processing...'} />
 
       {exportHistory.length > 0 && (
         <section style={{ maxWidth: '960px', margin: '0 auto 2.5rem', padding: '0 1.5rem' }}>
