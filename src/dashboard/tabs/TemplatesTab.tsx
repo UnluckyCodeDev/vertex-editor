@@ -14,7 +14,7 @@ import { TemplatesPagination } from './TemplatesPagination';
 import { BlockingOverlay } from '../../components/BlockingOverlay';
 
 const PAGE_SIZE = 40;
-const MAX_LOCAL_VPROJ_BYTES = 50 * 1024 * 1024;
+//const MAX_LOCAL_VPROJ_BYTES = 50 * 1024 * 1024;
 const REFRESH_COOLDOWN_MS = 5000;
 
 export interface TemplatesTabProps {
@@ -190,15 +190,15 @@ export const TemplatesTab: React.FC<TemplatesTabProps> = ({
       return;
     }
 
-    const resolveBuiltinUrl = (importUrl: string): string => {
-      if (/^https?:\/\//i.test(importUrl)) return importUrl;
-      const base =
-        typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
-          ? import.meta.env.BASE_URL
-          : '/';
-      const normalizedBase = base.endsWith('/') ? base : `${base}/`;
-      return `${normalizedBase}${importUrl.replace(/^\/+/, '')}`;
-    };
+    // const resolveBuiltinUrl = (importUrl: string): string => {
+    //   if (/^https?:\/\//i.test(importUrl)) return importUrl;
+    //   const base =
+    //     typeof import.meta !== 'undefined' && import.meta.env?.BASE_URL
+    //       ? import.meta.env.BASE_URL
+    //       : '/';
+    //   const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+    //   return `${normalizedBase}${importUrl.replace(/^\/+/, '')}`;
+    // };
 
     if (tpl.importUrl && onImportTemplateFile) {
       setActiveTemplateId(tpl.id);

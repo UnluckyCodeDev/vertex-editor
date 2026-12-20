@@ -231,6 +231,14 @@ export const TEMPLATE_CATEGORIES: readonly TemplateCategory[] = [
 
 export const EXPORTS_STORAGE_KEY = 'vertex.exports';
 export const FEEDBACK_STORAGE_KEY = 'vertex.feedbackLog';
+export const PROJECT_FOLDERS_STORAGE_KEY = 'vertex.projectFolders';
+export const PROJECT_FOLDER_MAP_STORAGE_KEY = 'vertex.projectFolderMap';
+export const UPLOAD_FOLDERS_STORAGE_KEY = 'vertex.uploadFolders';
+export const UPLOAD_FOLDER_MAP_STORAGE_KEY = 'vertex.uploadFolderMap';
+export const UPLOAD_NAME_OVERRIDES_STORAGE_KEY = 'vertex.uploadNameOverrides';
+export const EXPORT_FOLDERS_STORAGE_KEY = 'vertex.exportFolders';
+export const EXPORT_FOLDER_MAP_STORAGE_KEY = 'vertex.exportFolderMap';
+export const EXPORT_NAME_OVERRIDES_STORAGE_KEY = 'vertex.exportNameOverrides';
 
 /**
  * Feedback webhook URL placeholder.

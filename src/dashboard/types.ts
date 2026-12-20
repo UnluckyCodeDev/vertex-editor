@@ -86,17 +86,23 @@ export interface UploadItem {
   asset: MediaAsset;
   projectId: string;
   projectName: string;
+  previewUrl?: string;
+  durationSec?: number;
+  isBulkUpload?: boolean;
 }
 
 export interface ExportItem {
   id: string;
-  projectId: string;
-  projectName: string;
+  projectId?: string;
   fileName: string;
+  projectName: string;
   createdAt: number;
-  durationSec?: number;
   sizeBytes?: number;
+  durationSec?: number;
   status: 'completed' | 'processing' | 'failed';
+  coverUrl?: string;
+  downloadUrl?: string;
+  isAudioOnly?: boolean;
 }
 
 export type NotificationItem = VertexNotification;
@@ -119,6 +125,16 @@ export interface FeedbackEntry {
   delivered: boolean;
   deliveryError?: string;
 }
+
+export interface ProjectFolder {
+  id: string;
+  name: string;
+  parentId: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type ProjectFolderMap = Record<string, string>;
 
 export interface DashboardShellProps {
   projects: VideoProject[];
