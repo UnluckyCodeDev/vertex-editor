@@ -3,11 +3,11 @@ import type { VideoProject } from '../../types/project';
 import type { ProjectFolder, UploadItem } from '../types';
 import { TemplatesPagination } from './TemplatesPagination';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
-import { BlockingOverlay } from '../../components/BlockingOverlay';
 import { MediaPreviewModal } from '../MediaPreviewModal';
 import { ProjectFolderMoveModal } from '../ProjectFolderMoveModal';
 import { useUploadPreview } from '../useUploadMediaUrls';
 import { useUploadFolders } from '../useUploadFolders';
+import { RecordingModal } from '../RecordingModal';
 
 const PAGE_SIZE = 40;
 
@@ -187,7 +187,9 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
     }
   });
   const [previewItem, setPreviewItem] = useState<UploadItem | null>(null);
-  const [recordInfoOpen, setRecordInfoOpen] = useState<'audio' | 'screen' | null>(null);
+  const [recordingKind, setRecordingKind] = useState<
+    'audio' | 'screen' | 'camera' | null
+  >(null);
 
   const [draggedIds, setDraggedIds] = useState<string[]>([]);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -215,21 +217,37 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
 
   const allUploads = useMemo<UploadItem[]>(() => {
     const list: UploadItem[] = [];
+
+    let bulkProjectId: string | null = null;
+
+    try {
+      bulkProjectId = localStorage.getItem('vertex.bulkUploadProjectId');
+    } catch {
+      // Ignore unavailable localStorage.
+    }
+
     for (const project of projects) {
+      const isBulkUpload = project.id === bulkProjectId;
+
       for (const asset of project.assets) {
         const id = `${project.id}:${asset.id}`;
         const overriddenName = nameOverrides[id];
+
         list.push({
           id,
-          asset: overriddenName ? { ...asset, name: overriddenName } : asset,
+          asset: overriddenName
+            ? { ...asset, name: overriddenName }
+            : asset,
           projectId: project.id,
           projectName: project.name,
           durationSec: asset.durationSec,
+          isBulkUpload,
         });
       }
     }
+
     return list;
-  }, [projects]);
+  }, [projects, nameOverrides]);
 
   useEffect(() => {
     const activeIds = new Set(allUploads.map((u) => u.id));
@@ -551,6 +569,33 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
     }
   };
 
+  const handleRecordedFile = async (file: File) => {
+    setNotice(null);
+
+    if (file.size <= 0) {
+      setNotice('The browser returned an empty recording. Please record again.');
+      return;
+    }
+
+    if (!onUploadMediaFiles) {
+      setNotice('The recording was created, but media upload is not available in this session.');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      await onUploadMediaFiles([file]);
+      setNotice(`Imported recording "${file.name}" into Bulk Uploads.`);
+    } catch (err) {
+      setNotice(
+        err instanceof Error ? err.message : 'Failed to upload the recording.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDragStartUpload = (e: React.DragEvent, uploadId: string) => {
     const idsToMove = selectedIds.has(uploadId) ? Array.from(selectedIds) : [uploadId];
     setDraggedIds(idsToMove);
@@ -743,10 +788,10 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                   <button
                     type="button"
                     role="menuitem"
-                    className="dashboard-uploads-dropdown-item is-muted"
+                    className="dashboard-uploads-dropdown-item"
                     onClick={() => {
                       setAddMenuOpen(false);
-                      setRecordInfoOpen('audio');
+                      setRecordingKind('audio');
                     }}
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -754,22 +799,39 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                       <path d="M5 11a7 7 0 0 0 14 0" />
                       <line x1="12" y1="18" x2="12" y2="21" />
                     </svg>
-                    <span>Audio record (Coming later)</span>
+                    <span>Record audio</span>
                   </button>
+
                   <button
                     type="button"
                     role="menuitem"
-                    className="dashboard-uploads-dropdown-item is-muted"
+                    className="dashboard-uploads-dropdown-item"
                     onClick={() => {
                       setAddMenuOpen(false);
-                      setRecordInfoOpen('screen');
+                      setRecordingKind('screen');
                     }}
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <circle cx="12" cy="12" r="8" />
-                      <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+                      <rect x="3" y="4" width="18" height="13" rx="2" />
+                      <path d="M8 21h8M12 17v4" />
                     </svg>
-                    <span>Screen record (Coming later)</span>
+                    <span>Record screen</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="dashboard-uploads-dropdown-item"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setRecordingKind('camera');
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="3" y="6" width="13" height="12" rx="2" />
+                      <path d="m16 10 5-3v10l-5-3z" />
+                    </svg>
+                    <span>Record camera</span>
                   </button>
                 </div>
               )}
@@ -789,9 +851,8 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
         <nav className="dashboard-projects-breadcrumb" aria-label="Uploads folder path">
           <button
             type="button"
-            className={`dashboard-projects-crumb ${currentFolderId === null ? 'is-current' : ''} ${
-              dropTargetKey === 'root' ? 'is-drop-target' : ''
-            }`}
+            className={`dashboard-projects-crumb ${currentFolderId === null ? 'is-current' : ''} ${dropTargetKey === 'root' ? 'is-drop-target' : ''
+              }`}
             onClick={() => enterFolder(null)}
             onDragOver={(e) => {
               e.preventDefault();
@@ -810,9 +871,8 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                 <span className="dashboard-projects-crumb-sep" aria-hidden="true">/</span>
                 <button
                   type="button"
-                  className={`dashboard-projects-crumb ${isLast ? 'is-current' : ''} ${
-                    dropTargetKey === key ? 'is-drop-target' : ''
-                  }`}
+                  className={`dashboard-projects-crumb ${isLast ? 'is-current' : ''} ${dropTargetKey === key ? 'is-drop-target' : ''
+                    }`}
                   onClick={() => enterFolder(folder.id)}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -868,9 +928,8 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
               return (
                 <div
                   key={folder.id}
-                  className={`dashboard-projects-folder-card ${
-                    dropTargetKey === dropKey ? 'is-drop-target' : ''
-                  }`}
+                  className={`dashboard-projects-folder-card ${dropTargetKey === dropKey ? 'is-drop-target' : ''
+                    }`}
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDropTargetKey(dropKey);
@@ -933,7 +992,7 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
               const isDragging = draggedIds.includes(item.id);
               const menuOpen = menuOpenId === item.id;
               const sourceLabel = item.isBulkUpload
-                ? 'Bulk upload'
+                ? 'Bulk Uploads'
                 : `Project: ${item.projectName}`;
               return (
                 <article
@@ -947,9 +1006,8 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                     setAddMenuOpen(false);
                     setMenuOpenId(item.id);
                   }}
-                  className={`dashboard-card dashboard-projects-card dashboard-uploads-card ${
-                    checked ? 'is-selected' : ''
-                  } ${isDragging ? 'is-dragging' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
+                  className={`dashboard-card dashboard-projects-card dashboard-uploads-card ${checked ? 'is-selected' : ''
+                    } ${isDragging ? 'is-dragging' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
                 >
                   <div
                     role="button"
@@ -1088,7 +1146,7 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
               const checked = selectedIds.has(item.id);
               const isDragging = draggedIds.includes(item.id);
               const sourceLabel = item.isBulkUpload
-                ? 'Bulk upload'
+                ? 'Bulk Uploads'
                 : `Project: ${item.projectName}`;
               return (
                 <div
@@ -1097,9 +1155,8 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                   draggable
                   onDragStart={(e) => handleDragStartUpload(e, item.id)}
                   onDragEnd={handleDragEndUpload}
-                  className={`dashboard-projects-row dashboard-uploads-row ${
-                    checked ? 'is-selected' : ''
-                  } ${isDragging ? 'is-dragging' : ''}`}
+                  className={`dashboard-projects-row dashboard-uploads-row ${checked ? 'is-selected' : ''
+                    } ${isDragging ? 'is-dragging' : ''}`}
                 >
                   <div className="dashboard-uploads-row-check-wrap">
                     <input
@@ -1355,39 +1412,12 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
         isDeleting={busy}
       />
 
-      {recordInfoOpen && (
-        <div
-          className="dashboard-modal-backdrop"
-          role="presentation"
-          onClick={() => setRecordInfoOpen(null)}
-        >
-          <div
-            className="dashboard-modal dashboard-confirm-modal"
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="dashboard-confirm-title">
-              {recordInfoOpen === 'audio' ? 'Audio recording' : 'Screen recording'}
-            </h3>
-            <p className="dashboard-confirm-body">
-              In-browser {recordInfoOpen === 'audio' ? 'audio' : 'screen'} recording is coming in a later phase.
-              For now, upload existing recordings via Add media &gt; Upload or inside a project.
-            </p>
-            <div className="dashboard-confirm-actions">
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                onClick={() => setRecordInfoOpen(null)}
-              >
-                OK
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      <BlockingOverlay open={busy} label="Processing media..." />
+      <RecordingModal
+        open={recordingKind !== null}
+        kind={recordingKind ?? 'audio'}
+        onClose={() => setRecordingKind(null)}
+        onRecorded={handleRecordedFile}
+      />
     </div>
   );
 };

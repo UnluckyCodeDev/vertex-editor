@@ -388,9 +388,14 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
                 : `Submissions remaining: ${remainingFeedback} of ${MAX_FEEDBACK_SUBMISSIONS}`}
             </div>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+            <label
+              htmlFor="feedback-message"
+              style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}
+            >
               Message
               <textarea
+                id="feedback-message"
+                name="feedback-message"
                 className="dashboard-feedback-textarea"
                 value={feedbackMessage}
                 onChange={(e) => setFeedbackMessage(e.target.value)}
@@ -414,9 +419,14 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
               {overWordLimit && <span>Max 400 words</span>}
             </div>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+            <label
+              htmlFor="feedback-email"
+              style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: '0.78rem', color: 'var(--text-secondary)' }}
+            >
               Email (optional)
               <input
+                id="feedback-email"
+                name="feedback-email"
                 type="text"
                 value={feedbackEmail}
                 onChange={(e) => setFeedbackEmail(e.target.value)}

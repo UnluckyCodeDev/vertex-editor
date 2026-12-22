@@ -33,15 +33,21 @@ export interface QuickTemplateItem {
   durationLabel?: string;
 }
 
+export interface TutorialChapter {
+  label: string;
+  startSec: number;
+}
+
 export interface TutorialGuide {
   id: string;
   title: string;
   description: string;
   durationLabel: string;
+  durationSec?: number;
   addedAt?: string;
   videoUrl?: string;
   thumbnailUrl?: string;
-  chapters?: string[];
+  chapters?: Array<string | TutorialChapter>;
 }
 
 export type TemplateSource = 'builtin' | 'online' | 'community';
@@ -99,6 +105,8 @@ export interface ExportItem {
   createdAt: number;
   sizeBytes?: number;
   durationSec?: number;
+  resolution?: string;
+  fps?: number;
   status: 'completed' | 'processing' | 'failed';
   coverUrl?: string;
   downloadUrl?: string;
@@ -146,9 +154,14 @@ export interface DashboardShellProps {
   onImportProjectFile: (file: File) => Promise<void>;
 
   // Optional extensions (backwards compatible with existing App wiring)
-  onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind) => void;
+  onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind, files?: File[]) => void | Promise<void>;
   onRemoveUploads?: (items: UploadItem[]) => void | Promise<void>;
+  onUploadMediaFiles?: (files: File[]) => void | Promise<void>;
+  onRenameUpload?: (item: UploadItem, newName: string) => void | Promise<void>;
   onOpenExport?: (item: ExportItem) => void;
+  onRemoveExports?: (items: ExportItem[]) => void | Promise<void>;
+  onRenameExport?: (item: ExportItem, newName: string) => void | Promise<void>;
+  onDownloadExport?: (item: ExportItem) => void | Promise<void>;
   onImportTemplateFile?: (file: File) => Promise<void>;
   onUseTemplate?: (template: TemplateItem) => void;
 }

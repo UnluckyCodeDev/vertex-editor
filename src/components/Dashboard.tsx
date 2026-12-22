@@ -19,9 +19,14 @@ export interface DashboardProps {
     onImportProjectFile: (file: File) => Promise<void>;
 
     // Optional extensions (backwards compatible)
-    onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind) => void;
+    onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind, files?: File[]) => void | Promise<void>;
     onRemoveUploads?: (items: UploadItem[]) => void | Promise<void>;
+    onUploadMediaFiles?: (files: File[]) => void | Promise<void>;
+    onRenameUpload?: (item: UploadItem, newName: string) => void | Promise<void>;
     onOpenExport?: (item: ExportItem) => void;
+    onRemoveExports?: (items: ExportItem[]) => void | Promise<void>;
+    onRenameExport?: (item: ExportItem, newName: string) => void | Promise<void>;
+    onDownloadExport?: (item: ExportItem) => void | Promise<void>;
     onImportTemplateFile?: (file: File) => Promise<void>;
     onUseTemplate?: (template: TemplateItem) => void;
 }

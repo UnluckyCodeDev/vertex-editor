@@ -1,5 +1,14 @@
-import React, { useEffect, useId, useRef } from 'react';
+import React, {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+
 import type { ExportItem } from './types';
+
+import { loadMediaFile } from '../storage/opfs';
+import { EXPORTS_OPFS_PROJECT_ID } from '../export/exportHistory';
 
 export interface ExportPreviewModalProps {
   item: ExportItem | null;
@@ -8,30 +17,50 @@ export interface ExportPreviewModalProps {
 }
 
 function formatBytes(bytes?: number): string {
-  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) {
+    return '—';
+  }
+
   const units = ['B', 'KB', 'MB', 'GB'];
+
   let idx = 0;
-  let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
+  let value = bytes;
+
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
     idx += 1;
   }
-  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+
+  return `${value.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
 function formatDuration(sec?: number): string {
-  if (sec === undefined || !Number.isFinite(sec) || sec < 0) return '—';
+  if (sec === undefined || !Number.isFinite(sec) || sec < 0) {
+    return '—';
+  }
+
   const total = Math.floor(sec);
   const hours = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const rem = total % 60;
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+
   if (hours > 0) {
-    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    return [
+      String(hours).padStart(2, '0'),
+      String(minutes).padStart(2, '0'),
+      String(seconds).padStart(2, '0'),
+    ].join(':');
   }
-  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+
+  return [
+    String(minutes).padStart(2, '0'),
+    String(seconds).padStart(2, '0'),
+  ].join(':');
 }
 
-export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
+export const ExportPreviewModal: React.FC<
+  ExportPreviewModalProps
+> = ({
   item,
   onClose,
   onDownload,
@@ -39,23 +68,78 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
   const titleId = useId();
   const doneBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!item) return;
+    if (!item) {
+      setPlaybackUrl(null);
+      setLoading(false);
+      setLoadError(null);
+      return;
+    }
+
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    setPlaybackUrl(null);
+    setLoading(true);
+    setLoadError(null);
+
     doneBtnRef.current?.focus();
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
+    loadMediaFile(EXPORTS_OPFS_PROJECT_ID, item.id)
+      .then((file) => {
+        if (cancelled) return;
+
+        if (!file) {
+          setLoadError(
+            'This export is not stored in local preview storage. Exports created before persistent export storage was enabled must be exported again.'
+          );
+          return;
+        }
+
+        createdUrl = URL.createObjectURL(file);
+        setPlaybackUrl(createdUrl);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load the saved export.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
         onClose();
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [item, onClose]);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleKeyDown);
+
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [item?.id, onClose]);
 
   if (!item) return null;
 
-  const hasPlayableFile = Boolean(item.downloadUrl);
+  const hasPlayableFile = Boolean(playbackUrl);
 
   return (
     <div
@@ -68,15 +152,20 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
         <div className="dashboard-uploads-viewer-header">
           <div className="dashboard-uploads-viewer-title-wrap">
             <span className={`dashboard-status-badge ${item.status}`}>
               {item.status}
             </span>
-            <h3 id={titleId} className="dashboard-uploads-viewer-title" title={item.fileName}>
-              Viewing - {item.fileName}
+
+            <h3
+              id={titleId}
+              className="dashboard-uploads-viewer-title"
+              title={item.fileName}
+            >
+              {item.fileName}
             </h3>
           </div>
 
@@ -90,6 +179,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                 Download
               </button>
             )}
+
             <button
               ref={doneBtnRef}
               type="button"
@@ -104,9 +194,10 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
         <div className="dashboard-uploads-viewer-stage">
           {hasPlayableFile ? (
             <video
-              src={item.downloadUrl}
+              src={playbackUrl ?? undefined}
               controls
               playsInline
+              preload="metadata"
               className="dashboard-uploads-viewer-video"
             />
           ) : (
@@ -119,6 +210,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                     aria-hidden="true"
                     className="dashboard-uploads-thumb-backdrop"
                   />
+
                   <img
                     src={item.coverUrl}
                     alt={item.fileName}
@@ -126,11 +218,23 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                   />
                 </>
               )}
+
               <div className="dashboard-exports-viewer-notice">
-                <strong>Rendered file playback unavailable</strong>
-                <span>
-                  Final rendered export playback and download are pending export pipeline storage wiring.
-                </span>
+                {loading ? (
+                  <>
+                    <strong>Loading export...</strong>
+                    <span>
+                      Retrieving the rendered file from local storage.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <strong>Playback unavailable</strong>
+                    <span>
+                      {loadError ?? 'The rendered video could not be loaded.'}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -141,7 +245,18 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
           <span>Status: {item.status.toUpperCase()}</span>
           <span>Duration: {formatDuration(item.durationSec)}</span>
           <span>Size: {formatBytes(item.sizeBytes)}</span>
-          <span>Created: {new Date(item.createdAt).toLocaleString()}</span>
+
+          {item.resolution && (
+            <span>Resolution: {item.resolution}</span>
+          )}
+
+          {item.fps && (
+            <span>Frame rate: {item.fps} FPS</span>
+          )}
+
+          <span>
+            Created: {new Date(item.createdAt).toLocaleString()}
+          </span>
         </div>
       </div>
     </div>

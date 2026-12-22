@@ -21,10 +21,26 @@ export async function saveMediaFile(
 export async function loadMediaFile(
   projectId: string,
   assetId: string
-): Promise<File> {
-  const dir = await getProjectDir(projectId, false);
-  const fileHandle = await dir.getFileHandle(`${assetId}.bin`, { create: false });
-  return fileHandle.getFile();
+): Promise<File | null> {
+  try {
+    const dir = await getProjectDir(projectId, false);
+    const fileHandle = await dir.getFileHandle(`${assetId}.bin`, { create: false });
+    return await fileHandle.getFile();
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteMediaFile(
+  projectId: string,
+  assetId: string
+): Promise<void> {
+  try {
+    const dir = await getProjectDir(projectId, false);
+    await dir.removeEntry(`${assetId}.bin`);
+  } catch {
+    // File or directory may not exist — treat as already deleted.
+  }
 }
 
 export async function deleteProjectMediaDir(projectId: string): Promise<void> {

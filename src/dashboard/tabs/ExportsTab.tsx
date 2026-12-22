@@ -1,14 +1,18 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ExportItem, ProjectFolder } from '../types';
 import {
   EXPORTS_STORAGE_KEY,
   EXPORT_NAME_OVERRIDES_STORAGE_KEY,
   MOCK_EXPORTS,
 } from '../mockDashboardData';
+import {
+  loadExportHistory,
+  removeExportHistoryEntries,
+  renameExportHistoryEntry,
+} from '../../export/exportHistory';
 import { useExportFolders } from '../useExportFolders';
 import { ProjectFolderMoveModal } from '../ProjectFolderMoveModal';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
-import { BlockingOverlay } from '../../components/BlockingOverlay';
 import { TemplatesPagination } from './TemplatesPagination';
 import { ExportPreviewModal } from '../ExportPreviewModal';
 
@@ -186,12 +190,16 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
     error: string | null;
   } | null>(null);
   const [previewItem, setPreviewItem] = useState<ExportItem | null>(null);
+  const closePreview = useCallback(() => {
+    setPreviewItem(null);
+  }, []);
 
   const [draggedIds, setDraggedIds] = useState<string[]>([]);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [historyTick, setHistoryTick] = useState(0);
 
   useEffect(() => {
     const closeMenus = () => {
@@ -209,18 +217,41 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
   }, []);
 
   const allExports = useMemo<ExportItem[]>(() => {
+    const historyItems: ExportItem[] = loadExportHistory().map((entry) => ({
+      id: entry.id,
+      projectId: entry.projectId,
+      fileName: entry.fileName,
+      projectName: entry.projectName,
+      createdAt: entry.exportedAt,
+      status: 'completed',
+      sizeBytes: entry.sizeBytes,
+      durationSec: entry.durationSec,
+      coverUrl: entry.coverUrl,
+      resolution: entry.resolution,
+      fps: entry.fps,
+    }));
+
     const base = exportsProp
       ? exportsProp
       : (() => {
-          const stored = loadStoredExports();
-          return stored.length > 0 ? stored : MOCK_EXPORTS;
-        })();
+        const stored = loadStoredExports();
+        const merged = [...historyItems, ...stored];
+        if (merged.length > 0) {
+          const seen = new Set<string>();
+          return merged.filter((item) => {
+            if (seen.has(item.id)) return false;
+            seen.add(item.id);
+            return true;
+          });
+        }
+        return MOCK_EXPORTS;
+      })();
 
     return base.map((exp) => {
       const overridden = nameOverrides[exp.id];
       return overridden ? { ...exp, fileName: overridden } : exp;
     });
-  }, [exportsProp, nameOverrides]);
+  }, [exportsProp, nameOverrides, historyTick]);
 
   useEffect(() => {
     pruneDeletedExports(new Set(allExports.map((e) => e.id)));
@@ -421,6 +452,9 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
         setBusy(true);
         setNotice(null);
         try {
+          removeExportHistoryEntries(targets.map((t) => t.id));
+          setHistoryTick((n) => n + 1);
+
           if (onRemoveExports) {
             await onRemoveExports(targets);
           } else {
@@ -466,6 +500,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
     try {
       if (onRemoveExports) {
         await onRemoveExports(targets);
+        setHistoryTick((n) => n + 1);
         setNotice(`Removed ${targets.length} ${targets.length === 1 ? 'export' : 'exports'}.`);
       } else {
         setHiddenIds((prev) => {
@@ -510,6 +545,9 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
       // Ignore storage quota errors
     }
 
+    renameExportHistoryEntry(item.id, trimmed);
+    setHistoryTick((n) => n + 1);
+
     if (onRenameExport) {
       setBusy(true);
       try {
@@ -521,9 +559,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
         setBusy(false);
       }
     } else {
-      setNotice(
-        `Renamed "${trimmed}" in Exports view only. Cross-wiring persistence is pending the integration chat.`
-      );
+      setNotice(`Renamed "${trimmed}".`);
     }
   };
 
@@ -567,7 +603,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
             <h3>Exports</h3>
             <span className="dashboard-home-section-rule" aria-hidden="true" />
             <span className="dashboard-exports-subtitle">
-              Export rendering pipeline is a later phase; completed records appear here when available.
+              Completed exports are saved locally and available for preview and download.
             </span>
           </div>
           <span className="dashboard-templates-count">
@@ -678,9 +714,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
         <nav className="dashboard-projects-breadcrumb" aria-label="Exports folder path">
           <button
             type="button"
-            className={`dashboard-projects-crumb ${currentFolderId === null ? 'is-current' : ''} ${
-              dropTargetKey === 'root' ? 'is-drop-target' : ''
-            }`}
+            className={`dashboard-projects-crumb ${currentFolderId === null ? 'is-current' : ''} ${dropTargetKey === 'root' ? 'is-drop-target' : ''
+              }`}
             onClick={() => enterFolder(null)}
             onDragOver={(e) => {
               e.preventDefault();
@@ -699,9 +734,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                 <span className="dashboard-projects-crumb-sep" aria-hidden="true">/</span>
                 <button
                   type="button"
-                  className={`dashboard-projects-crumb ${isLast ? 'is-current' : ''} ${
-                    dropTargetKey === key ? 'is-drop-target' : ''
-                  }`}
+                  className={`dashboard-projects-crumb ${isLast ? 'is-current' : ''} ${dropTargetKey === key ? 'is-drop-target' : ''
+                    }`}
                   onClick={() => enterFolder(folder.id)}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -757,9 +791,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
               return (
                 <div
                   key={folder.id}
-                  className={`dashboard-projects-folder-card ${
-                    dropTargetKey === dropKey ? 'is-drop-target' : ''
-                  }`}
+                  className={`dashboard-projects-folder-card ${dropTargetKey === dropKey ? 'is-drop-target' : ''
+                    }`}
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDropTargetKey(dropKey);
@@ -836,9 +869,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                     setMenuOpenId(exp.id);
                     setMenuFlipUp(shouldFlipUp);
                   }}
-                  className={`dashboard-card dashboard-projects-card dashboard-uploads-card ${
-                    checked ? 'is-selected' : ''
-                  } ${isDragging ? 'is-dragging' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
+                  className={`dashboard-card dashboard-projects-card dashboard-uploads-card ${checked ? 'is-selected' : ''
+                    } ${isDragging ? 'is-dragging' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
                 >
                   <div
                     role="button"
@@ -952,7 +984,12 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
 
                     <div className="dashboard-exports-card-meta-row">
                       <span className="dashboard-card-meta">
-                        {new Date(exp.createdAt).toLocaleDateString()} · {formatBytes(exp.sizeBytes)}
+                        {new Date(exp.createdAt).toLocaleDateString()}
+                        {' · '}
+                        {formatDuration(exp.durationSec)}
+                        {' · '}
+                        {formatBytes(exp.sizeBytes)}
+                        {exp.resolution ? ` · ${exp.resolution}` : ''}
                       </span>
                       <span className={`dashboard-status-badge ${exp.status}`}>
                         {exp.status}
@@ -978,9 +1015,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                   draggable
                   onDragStart={(e) => handleDragStartExport(e, exp.id)}
                   onDragEnd={handleDragEndExport}
-                  className={`dashboard-projects-row dashboard-uploads-row ${
-                    checked ? 'is-selected' : ''
-                  } ${isDragging ? 'is-dragging' : ''}`}
+                  className={`dashboard-projects-row dashboard-uploads-row ${checked ? 'is-selected' : ''
+                    } ${isDragging ? 'is-dragging' : ''}`}
                 >
                   <div className="dashboard-uploads-row-check-wrap">
                     <input
@@ -1016,7 +1052,15 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                       </span>
                     </div>
                     <div className="dashboard-card-meta">
-                      Project: {exp.projectName} · Created: {new Date(exp.createdAt).toLocaleDateString()} · Size: {formatBytes(exp.sizeBytes)}
+                      Project: {exp.projectName}
+                      {' · Created: '}
+                      {new Date(exp.createdAt).toLocaleDateString()}
+                      {' · Duration: '}
+                      {formatDuration(exp.durationSec)}
+                      {' · Size: '}
+                      {formatBytes(exp.sizeBytes)}
+                      {exp.resolution ? ` · ${exp.resolution}` : ''}
+                      {exp.fps ? ` · ${exp.fps} FPS` : ''}
                     </div>
                   </div>
                   <div className="dashboard-card-actions">
@@ -1237,7 +1281,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
 
       <ExportPreviewModal
         item={previewItem}
-        onClose={() => setPreviewItem(null)}
+        onClose={closePreview}
         onDownload={onDownloadExport}
       />
 
@@ -1248,8 +1292,6 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
         onConfirm={() => void handleConfirmDelete()}
         isDeleting={busy}
       />
-
-      <BlockingOverlay open={busy} label="Processing exports..." />
     </div>
   );
 };

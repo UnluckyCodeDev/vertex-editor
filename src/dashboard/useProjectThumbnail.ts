@@ -156,17 +156,12 @@ function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<s
         }
 
         const finalize = () => finishResolve(canvas.toDataURL('image/jpeg', 0.82));
-        const rvfc = (video as HTMLVideoElement & {
-          requestVideoFrameCallback?: (cb: () => void) => number;
-        }).requestVideoFrameCallback;
-        if (typeof rvfc === 'function') {
-          rvfc.call(video, () => {
-            ctx.drawImage(video, dx, dy, drawW, drawH);
-            finalize();
-          });
-        } else {
-          requestAnimationFrame(finalize);
-        }
+        // The frame has already been decoded and drawn into the canvas.
+        // Do not wait for requestVideoFrameCallback here: a paused video
+        // may not produce another presented frame until playback begins.
+        requestAnimationFrame(() => {
+          finalize();
+        });
       } catch (err) {
         finishReject(err);
       }

@@ -1,5 +1,9 @@
 import type { VideoProject } from '../types/project';
-import { loadMediaFile } from '../storage/opfs';
+import {
+    deleteMediaFile,
+    loadMediaFile,
+    saveMediaFile,
+} from '../storage/opfs';
 import {
     DEFAULT_TEXT_OVERLAY_STYLE,
     drawTextOverlayOnCanvas,
@@ -9,6 +13,8 @@ import {
     DEFAULT_TRANSITION_CONFIG,
 } from '../effects/transitions';
 import {
+    EXPORTS_OPFS_PROJECT_ID,
+    loadExportHistory,
     recordExportEntry,
 } from './exportHistory';
 import { getClipStageRect } from '../timeline/timelineUtils';
@@ -117,6 +123,7 @@ export async function renderAndDownloadProject(
     for (const asset of project.assets) {
         if (!usedAssetIds.has(asset.id)) continue;
         const file = await loadMediaFile(project.id, asset.id);
+        if (!file) continue;
         const url = URL.createObjectURL(file);
         urlsToRevoke.push(url);
 
@@ -197,8 +204,63 @@ export async function renderAndDownloadProject(
     const frameDurationSec = 1 / fps;
     const totalFrames = Math.ceil(totalDurationSec * fps);
 
+    let coverUrl: string | undefined;
+
+    // if (frame === 0) {
+    //     try {
+    //         const thumbnailCanvas = document.createElement('canvas');
+    //         thumbnailCanvas.width = 320;
+    //         thumbnailCanvas.height = 180;
+
+    //         const thumbnailContext = thumbnailCanvas.getContext('2d');
+
+    //         if (thumbnailContext) {
+    //             thumbnailContext.drawImage(
+    //                 canvas,
+    //                 0,
+    //                 0,
+    //                 thumbnailCanvas.width,
+    //                 thumbnailCanvas.height
+    //             );
+
+    //             coverUrl = thumbnailCanvas.toDataURL(
+    //                 'image/jpeg',
+    //                 0.68
+    //             );
+    //         }
+    //     } catch {
+    //         // Thumbnail is optional; the rendered video remains valid.
+    //     }
+    // }
+
     try {
         for (let frame = 0; frame <= totalFrames; frame++) {
+            if (frame === 0) {
+                try {
+                    const thumbnailCanvas = document.createElement('canvas');
+                    thumbnailCanvas.width = 320;
+                    thumbnailCanvas.height = 180;
+
+                    const thumbnailContext = thumbnailCanvas.getContext('2d');
+
+                    if (thumbnailContext) {
+                        thumbnailContext.drawImage(
+                            canvas,
+                            0,
+                            0,
+                            thumbnailCanvas.width,
+                            thumbnailCanvas.height
+                        );
+
+                        coverUrl = thumbnailCanvas.toDataURL(
+                            'image/jpeg',
+                            0.68
+                        );
+                    }
+                } catch {
+                    // Thumbnail is optional; the rendered video remains valid.
+                }
+            }
             if (signal?.aborted) {
                 throw new DOMException('Export cancelled by user.', 'AbortError');
             }
@@ -341,21 +403,69 @@ export async function renderAndDownloadProject(
         recorder.stop();
         const finalBlob = await recordingDone;
 
-        const safeName = project.name.replace(/[^a-z0-9-_]+/gi, '_') || 'vertex_export';
-        const downloadUrl = URL.createObjectURL(finalBlob);
-        const link = document.createElement('a');
-        link.href = downloadUrl;
-        link.download = `${safeName}_${width}x${height}_${fps}fps.${chosen.extension}`;
-        link.click();
-        recordExportEntry({
+        const safeName =
+            project.name.replace(/[^a-z0-9-_]+/gi, '_') ||
+            'vertex_export';
+
+        const exportId = crypto.randomUUID();
+
+        const fileName =
+            `${safeName}_${width}x${height}_${fps}fps.${chosen.extension}`;
+
+        // Save the actual rendered video in OPFS.
+        await saveMediaFile(
+            EXPORTS_OPFS_PROJECT_ID,
+            exportId,
+            finalBlob
+        );
+
+        // Keep the export history bounded and remove files evicted
+        // from the 25-entry history.
+        const previousHistory = loadExportHistory();
+
+        const updatedHistory = recordExportEntry({
+            id: exportId,
             projectId: project.id,
             projectName: project.name,
-            fileName: `${safeName}_${width}x${height}_${fps}fps.${chosen.extension}`,
+            fileName,
             resolution: `${width}x${height}`,
             fps,
             upscalePreset: project.exportPreferences.upscalePreset,
+            sizeBytes: finalBlob.size,
+            durationSec: totalDurationSec,
+            mimeType: finalBlob.type || chosen.mimeType,
+            coverUrl,
         });
-        setTimeout(() => URL.revokeObjectURL(downloadUrl), 2000);
+
+        const retainedIds = new Set(
+            updatedHistory.map((entry) => entry.id)
+        );
+
+        for (const previous of previousHistory) {
+            if (!retainedIds.has(previous.id)) {
+                await deleteMediaFile(
+                    EXPORTS_OPFS_PROJECT_ID,
+                    previous.id
+                );
+            }
+        }
+
+        // Download the same persisted Blob to the user's device.
+        const downloadUrl = URL.createObjectURL(finalBlob);
+
+        try {
+            const link = document.createElement('a');
+            link.href = downloadUrl;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        } finally {
+            window.setTimeout(
+                () => URL.revokeObjectURL(downloadUrl),
+                10_000
+            );
+        }
 
         onProgress({ phase: 'done', percent: 100, message: 'Export complete!' });
     } finally {

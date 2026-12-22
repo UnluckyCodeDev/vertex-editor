@@ -58,7 +58,9 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
   if (!item) return null;
 
   const durationLabel = formatDuration(item.durationSec ?? item.asset.durationSec);
-  const sourceLabel = item.isBulkUpload ? 'Bulk upload' : `Project: ${item.projectName}`;
+  const sourceLabel = item.isBulkUpload
+  ? 'Bulk Uploads'
+  : `Project: ${item.projectName}`;
 
   const handleZoomOut = () => {
     setZoom((prev) => {

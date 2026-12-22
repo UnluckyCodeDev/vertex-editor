@@ -11,7 +11,9 @@ export async function exportRawProjectBundle(project: VideoProject): Promise<voi
   if (mediaFolder) {
     for (const asset of project.assets) {
       const file = await loadMediaFile(project.id, asset.id);
-      mediaFolder.file(`${asset.id}.bin`, file);
+      if (file) {
+        mediaFolder.file(`${asset.id}.bin`, file);
+      }
     }
   }
 
@@ -48,15 +50,27 @@ export async function importRawProjectBundle(file: File): Promise<VideoProject> 
     }
   }
 
+  const tracks = Array.isArray(parsed.tracks) && parsed.tracks.length > 0
+    ? parsed.tracks
+    : [
+        { id: 'track-overlay', name: 'Text & Overlays', kind: 'overlay' as const, muted: false, locked: false },
+        { id: 'track-main', name: 'Main Video', kind: 'video' as const, muted: false, locked: false },
+        { id: 'track-audio', name: 'Bg Audio', kind: 'audio' as const, muted: false, locked: false },
+      ];
+  const validTrackIds = new Set(tracks.map((t) => t.id));
+  const fallbackTrackId = tracks[0].id;
+
   const importedProject: VideoProject = {
     ...parsed,
     id: newProjectId,
-    name: `${parsed.name} (Imported)`,
+    name: `${parsed.name || 'Untitled Project'} (Imported)`,
     updatedAt: Date.now(),
+    tracks,
     assets: restoredAssets,
-    clips: parsed.clips.map((clip) => ({
+    clips: (Array.isArray(parsed.clips) ? parsed.clips : []).map((clip) => ({
       ...clip,
       id: crypto.randomUUID(),
+      trackId: validTrackIds.has(clip.trackId) ? clip.trackId : fallbackTrackId,
       assetId: assetIdMap.get(clip.assetId) ?? clip.assetId,
     })),
   };

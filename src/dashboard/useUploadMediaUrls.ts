@@ -234,6 +234,10 @@ export function useUploadObjectUrl(item: UploadItem | null): {
     loadMediaFile(item.projectId, item.asset.id)
       .then((file) => {
         if (cancelled) return;
+        if (!file) {
+          setError('Media file was not found in local OPFS storage.');
+          return;
+        }
         const mimeType =
           item.asset.mimeType && item.asset.mimeType !== 'application/octet-stream'
             ? item.asset.mimeType

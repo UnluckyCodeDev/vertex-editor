@@ -1,7 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import type { VideoProject } from '../../types/project';
-import type { ProjectPresetKind, QuickActionItem } from '../types';
-import { QUICK_ACTIONS, QUICK_TEMPLATES } from '../mockDashboardData';
+import type { ProjectPresetKind, QuickActionItem, TemplateItem } from '../types';
+import { BUILTIN_TEMPLATES, QUICK_ACTIONS } from '../mockDashboardData';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 import { useProjectThumbnail } from '../useProjectThumbnail';
 
@@ -12,6 +12,7 @@ export interface HomeTabProps {
   onOpenProject: (project: VideoProject) => void;
   onDeleteProject: (id: string) => void;
   onCreatePreset: (preset: ProjectPresetKind) => void;
+  onUseTemplate?: (template: TemplateItem) => void;
   onNavigateToProjects: () => void;
   onNavigateToTemplates?: () => void;
 }
@@ -77,7 +78,7 @@ const RecentProjectCard: React.FC<RecentProjectCardProps> = ({
   return (
     <div className="dashboard-card dashboard-home-project-card">
       <div
-        className={`dashboard-card-thumb dashboard-home-card-thumb ${
+        className={`dashboard-card-thumb dashboard-projects-card-thumb dashboard-home-card-thumb ${
           thumbnail.mode === 'black' ? 'is-black' : ''
         }`}
       >
@@ -132,6 +133,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onOpenProject,
   onDeleteProject,
   onCreatePreset,
+  onUseTemplate,
   onNavigateToProjects,
   onNavigateToTemplates,
 }) => {
@@ -238,26 +240,38 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </button>
         </div>
         <div className="dashboard-template-strip dashboard-home-template-strip">
-          {QUICK_TEMPLATES.map((tpl) => (
-            <div
+          {BUILTIN_TEMPLATES.slice(0, 4).map((tpl) => (
+            <button
               key={tpl.id}
+              type="button"
               className="dashboard-template-chip-card dashboard-home-template-card"
+              onClick={() => onUseTemplate?.(tpl)}
+              aria-label={`Use ${tpl.title} template`}
             >
-              <div
-                className="dashboard-template-chip-preview dashboard-home-template-preview"
-                style={{ background: `linear-gradient(135deg, ${tpl.accent}, #111827)` }}
-              >
-                {tpl.title}
+              <div className="dashboard-template-chip-preview dashboard-home-template-preview">
+                {tpl.previewUrl ? (
+                  <img
+                    src={tpl.previewUrl}
+                    alt={`${tpl.title} preview`}
+                    className="dashboard-home-template-img"
+                    loading="lazy"
+                  />
+                ) : (
+                  <span className="dashboard-home-template-placeholder">
+                    {tpl.title}
+                  </span>
+                )}
               </div>
+
               <div className="dashboard-template-chip-meta dashboard-home-template-meta">
                 <span className="dashboard-template-chip-title dashboard-home-template-title">
                   {tpl.title}
                 </span>
                 <span className="dashboard-template-chip-cat dashboard-home-template-cat">
-                  {tpl.category} {tpl.durationLabel ? `· ${tpl.durationLabel}` : ''}
+                  {tpl.category} · {tpl.durationLabel}
                 </span>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </section>

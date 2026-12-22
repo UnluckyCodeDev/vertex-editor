@@ -302,8 +302,8 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const timelineMaxHeight = Math.min(
         viewportCap,
         chromeHeight +
-            Math.min(trackTotalHeight, MAX_AUTO_FIT_TRACKS * DEFAULT_TRACK_HEIGHT) +
-            hScrollComp
+        Math.min(trackTotalHeight, MAX_AUTO_FIT_TRACKS * DEFAULT_TRACK_HEIGHT) +
+        hScrollComp
     );
     const timelineMaxHeightRef = useRef(timelineMaxHeight);
     timelineMaxHeightRef.current = timelineMaxHeight;
@@ -414,9 +414,9 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             const overflowingX = scrollEl.scrollWidth > scrollEl.clientWidth + 1;
             const barH = overflowingX
                 ? Math.max(
-                      hScrollCompRef.current,
-                      Math.round(scrollEl.offsetHeight - scrollEl.clientHeight)
-                  )
+                    hScrollCompRef.current,
+                    Math.round(scrollEl.offsetHeight - scrollEl.clientHeight)
+                )
                 : 0;
 
             let firstRowsH = 0;
@@ -594,6 +594,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
             for (const asset of project.assets) {
                 try {
                     const file = await loadMediaFile(project.id, asset.id);
+                    if (!file) continue;
                     const url = URL.createObjectURL(file);
                     createdUrls.push(url);
                     nextMap[asset.id] = url;
@@ -667,9 +668,13 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                             };
                             aud.onerror = () => resolve();
                         });
-                        try {
-                            nextWaveforms[asset.id] = await extractWaveformPeaks(file, 72);
-                        } catch {
+                        if (file) {
+                            try {
+                                nextWaveforms[asset.id] = await extractWaveformPeaks(file, 72);
+                            } catch {
+                                nextWaveforms[asset.id] = [];
+                            }
+                        } else {
                             nextWaveforms[asset.id] = [];
                         }
                     }
@@ -2660,153 +2665,153 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                             willChange: 'transform',
                                         }}
                                     >
-                                    {project.tracks.map((track) => {
-                                        const size = trackSize[track.id] ?? 'medium';
-                                        const isMenuOpen = openTrackMenuId === track.id;
-                                        const isEditingName = editingTrackNameId === track.id;
-                                        const rowH = `${getRowHeightPx(size)}px`;
+                                        {project.tracks.map((track) => {
+                                            const size = trackSize[track.id] ?? 'medium';
+                                            const isMenuOpen = openTrackMenuId === track.id;
+                                            const isEditingName = editingTrackNameId === track.id;
+                                            const rowH = `${getRowHeightPx(size)}px`;
 
-                                        return (
-                                            <div
-                                                key={track.id}
-                                                className="track-header"
-                                                data-kind={track.kind}
-                                                data-size={size}
-                                                style={{ '--row-h': rowH } as React.CSSProperties}
-                                                onContextMenu={(e) => {
-                                                    e.preventDefault();
-                                                    openTrackMenuAt(track.id, e.clientX, e.clientY);
-                                                }}
-                                            >
-                                                {isEditingName ? (
-                                                    <input
-                                                        type="text"
-                                                        className="track-name-input"
-                                                        defaultValue={track.name}
-                                                        autoFocus
-                                                        onBlur={(e) =>
-                                                            void handleRenameTrack(track.id, e.target.value)
-                                                        }
-                                                        onKeyDown={(e) => {
-                                                            if (e.key === 'Enter') {
-                                                                void handleRenameTrack(
-                                                                    track.id,
-                                                                    (e.target as HTMLInputElement).value
-                                                                );
-                                                            } else if (e.key === 'Escape') {
-                                                                setEditingTrackNameId(null);
-                                                            }
-                                                        }}
-                                                    />
-                                                ) : (
-                                                    <span
-                                                        className="track-name"
-                                                        title={track.name}
-                                                        onDoubleClick={() =>
-                                                            setEditingTrackNameId(track.id)
-                                                        }
-                                                    >
-                                                        {track.name}
-                                                    </span>
-                                                )}
-
-                                                <div className="track-actions">
-                                                    <input
-                                                        type="number"
-                                                        className="track-volume-input"
-                                                        title="Track volume (%)"
-                                                        min={0}
-                                                        max={100}
-                                                        step={1}
-                                                        value={Math.round(
-                                                            (track.muted ? 0 : trackVolumeMap[track.id] ?? 1) * 100
-                                                        )}
-                                                        onMouseDown={(e) => e.stopPropagation()}
-                                                        onChange={(e) => {
-                                                            const raw = e.target.value;
-                                                            if (raw === '') return;
-                                                            const pct = Math.min(
-                                                                100,
-                                                                Math.max(0, Math.round(Number(raw) || 0))
-                                                            );
-                                                            setTrackVolumeMap((prev) => ({
-                                                                ...prev,
-                                                                [track.id]: pct / 100,
-                                                            }));
-                                                            if (pct === 0 && !track.muted) {
-                                                                void handleToggleTrackFlag(track.id, 'muted');
-                                                            } else if (pct > 0 && track.muted) {
-                                                                void handleToggleTrackFlag(track.id, 'muted');
-                                                            }
-                                                        }}
-                                                    />
-                                                    {size === 'small' && (
-                                                        <button
-                                                            type="button"
-                                                            className={`track-icon-btn ${track.muted ? 'active-flag' : ''}`}
-                                                            title={track.muted ? 'Unmute' : 'Mute'}
-                                                            aria-label={track.muted ? 'Unmute track' : 'Mute track'}
-                                                            onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
-                                                        >
-                                                            <Icon
-                                                                name={track.muted ? 'volume-mute' : 'volume'}
-                                                                size={14}
-                                                            />
-                                                        </button>
-                                                    )}
-                                                    <button
-                                                        type="button"
-                                                        className="track-icon-btn track-menu-btn"
-                                                        title="Track options"
-                                                        onMouseDown={(e) => e.stopPropagation()}
-                                                        onClick={(e) => {
-                                                            e.stopPropagation();
-                                                            if (isMenuOpen) {
-                                                                setOpenTrackMenuId(null);
-                                                            } else {
-                                                                const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                                                                openTrackMenuAt(track.id, rect.left, rect.bottom + 4);
-                                                            }
-                                                        }}
-                                                    >
-                                                        <Icon name="more-vertical" size={14} />
-                                                    </button>
-                                                </div>
-
-                                                {size !== 'small' && (
-                                                    <div className="track-volume-row">
-                                                        <button
-                                                            type="button"
-                                                            className={`track-volume-btn ${track.muted ? 'active-flag' : ''}`}
-                                                            title={track.muted ? 'Unmute' : 'Mute'}
-                                                            aria-label={track.muted ? 'Unmute track' : 'Mute track'}
-                                                            onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
-                                                        >
-                                                            <Icon
-                                                                name={track.muted ? 'volume-mute' : 'volume'}
-                                                                size={14}
-                                                            />
-                                                        </button>
+                                            return (
+                                                <div
+                                                    key={track.id}
+                                                    className="track-header"
+                                                    data-kind={track.kind}
+                                                    data-size={size}
+                                                    style={{ '--row-h': rowH } as React.CSSProperties}
+                                                    onContextMenu={(e) => {
+                                                        e.preventDefault();
+                                                        openTrackMenuAt(track.id, e.clientX, e.clientY);
+                                                    }}
+                                                >
+                                                    {isEditingName ? (
                                                         <input
-                                                            type="range"
-                                                            min="0"
-                                                            max="1"
-                                                            step="0.01"
-                                                            value={track.muted ? 0 : trackVolumeMap[track.id] ?? 1}
-                                                            aria-label={`${track.name} volume`}
+                                                            type="text"
+                                                            className="track-name-input"
+                                                            defaultValue={track.name}
+                                                            autoFocus
+                                                            onBlur={(e) =>
+                                                                void handleRenameTrack(track.id, e.target.value)
+                                                            }
+                                                            onKeyDown={(e) => {
+                                                                if (e.key === 'Enter') {
+                                                                    void handleRenameTrack(
+                                                                        track.id,
+                                                                        (e.target as HTMLInputElement).value
+                                                                    );
+                                                                } else if (e.key === 'Escape') {
+                                                                    setEditingTrackNameId(null);
+                                                                }
+                                                            }}
+                                                        />
+                                                    ) : (
+                                                        <span
+                                                            className="track-name"
+                                                            title={track.name}
+                                                            onDoubleClick={() =>
+                                                                setEditingTrackNameId(track.id)
+                                                            }
+                                                        >
+                                                            {track.name}
+                                                        </span>
+                                                    )}
+
+                                                    <div className="track-actions">
+                                                        <input
+                                                            type="number"
+                                                            className="track-volume-input"
+                                                            title="Track volume (%)"
+                                                            min={0}
+                                                            max={100}
+                                                            step={1}
+                                                            value={Math.round(
+                                                                (track.muted ? 0 : trackVolumeMap[track.id] ?? 1) * 100
+                                                            )}
+                                                            onMouseDown={(e) => e.stopPropagation()}
                                                             onChange={(e) => {
-                                                                const v = Number(e.target.value);
-                                                                setTrackVolumeMap((prev) => ({ ...prev, [track.id]: v }));
-                                                                if ((v === 0) !== track.muted) {
+                                                                const raw = e.target.value;
+                                                                if (raw === '') return;
+                                                                const pct = Math.min(
+                                                                    100,
+                                                                    Math.max(0, Math.round(Number(raw) || 0))
+                                                                );
+                                                                setTrackVolumeMap((prev) => ({
+                                                                    ...prev,
+                                                                    [track.id]: pct / 100,
+                                                                }));
+                                                                if (pct === 0 && !track.muted) {
+                                                                    void handleToggleTrackFlag(track.id, 'muted');
+                                                                } else if (pct > 0 && track.muted) {
                                                                     void handleToggleTrackFlag(track.id, 'muted');
                                                                 }
                                                             }}
                                                         />
+                                                        {size === 'small' && (
+                                                            <button
+                                                                type="button"
+                                                                className={`track-icon-btn ${track.muted ? 'active-flag' : ''}`}
+                                                                title={track.muted ? 'Unmute' : 'Mute'}
+                                                                aria-label={track.muted ? 'Unmute track' : 'Mute track'}
+                                                                onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
+                                                            >
+                                                                <Icon
+                                                                    name={track.muted ? 'volume-mute' : 'volume'}
+                                                                    size={14}
+                                                                />
+                                                            </button>
+                                                        )}
+                                                        <button
+                                                            type="button"
+                                                            className="track-icon-btn track-menu-btn"
+                                                            title="Track options"
+                                                            onMouseDown={(e) => e.stopPropagation()}
+                                                            onClick={(e) => {
+                                                                e.stopPropagation();
+                                                                if (isMenuOpen) {
+                                                                    setOpenTrackMenuId(null);
+                                                                } else {
+                                                                    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                                                                    openTrackMenuAt(track.id, rect.left, rect.bottom + 4);
+                                                                }
+                                                            }}
+                                                        >
+                                                            <Icon name="more-vertical" size={14} />
+                                                        </button>
                                                     </div>
-                                                )}
-                                            </div>
-                                        );
-                                    })}
+
+                                                    {size !== 'small' && (
+                                                        <div className="track-volume-row">
+                                                            <button
+                                                                type="button"
+                                                                className={`track-volume-btn ${track.muted ? 'active-flag' : ''}`}
+                                                                title={track.muted ? 'Unmute' : 'Mute'}
+                                                                aria-label={track.muted ? 'Unmute track' : 'Mute track'}
+                                                                onClick={() => void handleToggleTrackFlag(track.id, 'muted')}
+                                                            >
+                                                                <Icon
+                                                                    name={track.muted ? 'volume-mute' : 'volume'}
+                                                                    size={14}
+                                                                />
+                                                            </button>
+                                                            <input
+                                                                type="range"
+                                                                min="0"
+                                                                max="1"
+                                                                step="0.01"
+                                                                value={track.muted ? 0 : trackVolumeMap[track.id] ?? 1}
+                                                                aria-label={`${track.name} volume`}
+                                                                onChange={(e) => {
+                                                                    const v = Number(e.target.value);
+                                                                    setTrackVolumeMap((prev) => ({ ...prev, [track.id]: v }));
+                                                                    if ((v === 0) !== track.muted) {
+                                                                        void handleToggleTrackFlag(track.id, 'muted');
+                                                                    }
+                                                                }}
+                                                            />
+                                                        </div>
+                                                    )}
+                                                </div>
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             </div>

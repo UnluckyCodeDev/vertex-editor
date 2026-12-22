@@ -11,7 +11,6 @@ import {
   mapManifestToTemplateItems,
 } from '../communityTemplates';
 import { TemplatesPagination } from './TemplatesPagination';
-import { BlockingOverlay } from '../../components/BlockingOverlay';
 
 const PAGE_SIZE = 40;
 //const MAX_LOCAL_VPROJ_BYTES = 50 * 1024 * 1024;
@@ -575,7 +574,6 @@ export const TemplatesTab: React.FC<TemplatesTabProps> = ({
           onPageChange={(nextPage) => setPage(nextPage)}
         />
       </section>
-      <BlockingOverlay open={activeTemplateId !== null} label="Importing template..." />
     </div>
   );
 };

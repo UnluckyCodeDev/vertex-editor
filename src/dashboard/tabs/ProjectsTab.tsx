@@ -6,7 +6,6 @@ import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 import { useProjectThumbnail } from '../useProjectThumbnail';
 import { useProjectFolders } from '../useProjectFolders';
 import { ProjectFolderMoveModal } from '../ProjectFolderMoveModal';
-import { BlockingOverlay } from '../../components/BlockingOverlay';
 
 const PAGE_SIZE = 40;
 
@@ -1061,7 +1060,6 @@ export const ProjectsTab: React.FC<ProjectsTabProps> = ({
         />
       )}
 
-      <BlockingOverlay open={busy} label="Importing project..." />
     </div>
   );
 };

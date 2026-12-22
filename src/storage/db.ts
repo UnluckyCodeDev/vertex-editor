@@ -56,7 +56,11 @@ export async function saveProject(project: VideoProject): Promise<VideoProject> 
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
-  localStorage.setItem(LAST_PROJECT_KEY, updated.id);
+  try {
+    localStorage.setItem(LAST_PROJECT_KEY, updated.id);
+  } catch {
+    // Ignore storage quota/private mode errors
+  }
   return updated;
 }
 
@@ -99,10 +103,18 @@ export async function deleteProject(id: string): Promise<void> {
 }
 
 export function getLastActiveProjectId(): string | null {
-  return localStorage.getItem(LAST_PROJECT_KEY);
+  try {
+    return localStorage.getItem(LAST_PROJECT_KEY);
+  } catch {
+    return null;
+  }
 }
 
 export function setLastActiveProjectId(id: string | null): void {
-  if (id) localStorage.setItem(LAST_PROJECT_KEY, id);
-  else localStorage.removeItem(LAST_PROJECT_KEY);
+  try {
+    if (id) localStorage.setItem(LAST_PROJECT_KEY, id);
+    else localStorage.removeItem(LAST_PROJECT_KEY);
+  } catch {
+    // Ignore storage quota/private mode errors
+  }
 }
