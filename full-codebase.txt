@@ -9,6 +9,43 @@
 }
 
 
+-- AGENTS.md
+# AGENTS.md
+
+## Commands
+
+- `npm run dev` — Vite dev server.
+- `npm run build` — `tsc -b && vite build` (typecheck then production build; CI uses Node 20 + `npm ci`).
+- `npx tsc -b` — typecheck only.
+- `npm run lint` — `oxlint` (only `react/rules-of-hooks` and `react/only-export-components` are configured; many existing warnings, exits 0). No test runner or tests exist.
+- Not wired into npm scripts; run directly:
+  - `node scripts/encrypt-webhook.mjs "<webhook-url>" ["<passphrase>"]` — generates `v1.<salt>.<iv>.<ciphertext>` AES-GCM token.
+  - `node scripts/generate-favicon.mjs` — regenerates `public/favicon.ico` from `public/favicon.svg`.
+  - `node pack-repo.mjs` — regenerates tracked `full-codebase.txt` snapshot (skips `.env*` and lockfiles; don't hand-edit it).
+
+## Toolchain gotchas
+
+- TypeScript is `~7.0.2`; strict/null checks apply even though `tsconfig.app.json` has no `strict` flag. `tsconfig.app.json` enables `verbatimModuleSyntax`, `erasableSyntaxOnly`, `noUnusedLocals`, `noUnusedParameters`, and only includes `src/`.
+- `vite.config.ts` sets `base: '/vertex-editor/'` for GitHub Pages. Runtime asset URLs must respect `import.meta.env.BASE_URL` (see `publicAssetUrl` in `src/dashboard/mockDashboardData.ts`), not root-absolute `/...`.
+- `.github/workflows/deploy.yml` builds and deploys on pushes to `main`.
+- `.gitignore` ignores `*.vproj` and `.env.*`. Built-in template bundles (`public/templates/*.vproj`) exist locally and in `dist/templates/` but are not tracked; clean-checkout deploys omit them unless force-added or the ignore rule is changed. `.env.local` is local-only (encrypted webhook URL + passphrase); never commit secrets.
+- `VITE_*` values are compiled into the client bundle (no server backend). Feedback webhook config can be overridden by `.env.local` (`VITE_ENCRYPTED_WEBHOOK_URL`, `VITE_WEBHOOK_PASSPHRASE`) or localStorage key `vertex.feedbackEncryptedWebhook`.
+
+## Architecture
+
+- SPA with no router: `src/main.tsx` → `src/App.tsx`. `App.tsx` owns screen state (`dashboard` | `editor` | `export`), project CRUD, template/import handling, bulk upload/export management, and passes handlers into `Dashboard` / `EditorShell`.
+- `src/components/EditorShell.tsx` is the monolithic editor (timeline, canvas preview, clip inspector, recording UI). Pure timeline math/effects live in `src/timeline/*` and `src/effects/*`.
+- Export is entirely client-side in `src/export/exporter.ts` (Canvas + Web Audio + MediaRecorder); no server rendering.
+- Persistence:
+  - Project JSON: IndexedDB `web-video-editor-db`, store `projects` (`src/storage/db.ts`).
+  - Media blobs: OPFS `projects/<projectId>/<assetId>.bin` (`src/storage/opfs.ts`).
+  - Exports: metadata in localStorage (`vertex_export_history_v1`), video blobs in OPFS under pseudo-project `__vertex_exports__` (`src/export/exportHistory.ts`).
+  - Folders, upload/export name overrides, notifications, feedback, bulk-upload ID: localStorage keys prefixed `vertex.` (and `wve_last_active_project_id`).
+- `.vproj` bundles are JSZip archives containing `project.json` + `media/<assetId>.bin`. Import (`src/storage/bundle.ts`) remaps project/asset/clip IDs and drops assets without media; route all imports through `importRawProjectBundle`.
+- `src/dashboard/mockDashboardData.ts` is not mock-only: it defines built-in template entries, preset options, storage keys, and the default community manifest URL (`VITE_COMMUNITY_TEMPLATES_MANIFEST_URL` overrides it). Community templates are untrusted external bundles with size/extension checks and a 10-minute sessionStorage manifest cache (`src/dashboard/communityTemplates.ts`); preserve those limits.
+- `src/feedback/*` sends feedback from the browser to a client-side AES-GCM-obfuscated webhook (max 3 submissions / 400 words, overrideable in dev via localStorage `vertex.devUnlimitedFeedback`).
+
+
 -- index.html
 <!doctype html>
 <html lang="en">
@@ -18,7 +55,6 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>vertex-editor</title>
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="icon" href="/favicon.ico" />
 </head>
 
@@ -60,6 +96,180 @@
     "vite": "^8.4.3"
   }
 }
+
+
+-- public/tutorials/manifest.json
+{
+    "version": 1,
+    "updatedAt": "2026-12-30",
+    "tutorials": [
+        {
+            "id": "tut-computer-tech-breadboard",
+            "title": "Computer Tech: Breadboard Assignment",
+            "description": "A walkthrough video for the Computer Tech Breadboard Assignment.",
+            "category": "Assignments",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Computer Tech Breadboard Assignment.mp4",
+            "thumbnailUrl": "Computer Tech Breadboard Assignment.png",
+            "addedAt": "2026-12-30"
+        },
+        {
+            "id": "tut-screen-recording-2025-12-03",
+            "title": "Screen Recording 2025-12-03",
+            "description": "Screen recording captured on December 3, 2025.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2025-12-03 161601.mp4",
+            "thumbnailUrl": "Screen Recording 2025-12-03 161601.png",
+            "addedAt": "2025-12-03"
+        },
+        {
+            "id": "tut-screen-recording-2025-12-27",
+            "title": "Screen Recording 2025-12-27",
+            "description": "Screen recording captured on December 27, 2025.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2025-12-27 004732.mp4",
+            "thumbnailUrl": "Screen Recording 2025-12-27 004732.png",
+            "addedAt": "2025-12-27"
+        },
+        {
+            "id": "tut-screen-recording-2026-01-28",
+            "title": "Screen Recording 2026-01-28",
+            "description": "Screen recording captured on January 28, 2026.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2026-01-28 105351.mp4",
+            "thumbnailUrl": "Screen Recording 2026-01-28 105351.png",
+            "addedAt": "2026-01-28"
+        },
+        {
+            "id": "tut-screen-recording-2026-11-04",
+            "title": "Screen Recording 2026-11-04",
+            "description": "Screen recording captured on November 4, 2026.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2026-11-04 185802.mp4",
+            "thumbnailUrl": "Screen Recording 2026-11-04 185802.png",
+            "addedAt": "2026-11-04"
+        }
+    ]
+}
+
+
+-- public/tutorials/README.md
+# VERTEX Local Tutorials
+
+This folder contains the locally bundled tutorial videos and preview images
+displayed in the VERTEX Tutorials tab.
+
+## Adding a tutorial
+
+1. Place the tutorial video in this folder as `<name>.mp4`.
+2. Place its preview image in this folder as `<name>.png`.
+3. Open `manifest.json`.
+4. Add an entry to the `tutorials` array.
+5. Give the entry a unique ID.
+6. Set its title, description, category and filenames.
+7. Set `durationSec` to the known duration in seconds.
+8. Set `addedAt` to the tutorial's addition date.
+9. Update the manifest's `updatedAt`.
+10. Refresh the Tutorials tab, or wait for its 10-minute cache to expire.
+
+## Manifest entry example
+
+{
+  "id": "tut-example",
+  "title": "Example Tutorial",
+  "description": "A description of the tutorial.",
+  "category": "Tutorials",
+  "durationSec": 120,
+  "videoUrl": "Example_Tutorial.mp4",
+  "thumbnailUrl": "Example_Tutorial.png",
+  "addedAt": "2026-12-30"
+}
+
+## Important notes
+
+- Video and preview filenames must match the actual files.
+- IDs must be unique.
+- Video and thumbnail paths are relative to this folder.
+- Duration is automatically updated in the UI using browser video metadata.
+- A durationSec value of 0 means that the duration is not yet known.
+- The Tutorials tab uses sessionStorage caching with a 10-minute TTL.
+- The Refresh button forces a fresh manifest request.
+
+The hard-coded TUTORIAL_GUIDES collection remains available as a fallback
+if the local manifest is unavailable.
+
+## Future community tutorials
+
+Community-hosted tutorials can use the same manifest structure.
+
+A future community tutorial catalog can fetch a remote manifest while
+retaining the existing local catalog as the built-in source.
 
 
 -- README.md
@@ -2552,14 +2762,23 @@ import {
   saveProject,
   setLastActiveProjectId,
 } from './storage/db';
-import { deleteMediaFile, saveMediaFile } from './storage/opfs';
 import {
+  deleteMediaFile,
+  loadMediaFile,
+  saveMediaFile,
+} from './storage/opfs';
+import {
+  EXPORTS_OPFS_PROJECT_ID,
   removeExportHistoryEntries,
   renameExportHistoryEntry,
 } from './export/exportHistory';
 import { fetchCommunityTemplateFile } from './dashboard/communityTemplates';
 import { importRawProjectBundle } from './storage/bundle';
-import type { MediaAsset, VideoProject } from './types/project';
+import type {
+  MediaAsset,
+  TimelineClip,
+  VideoProject,
+} from './types/project';
 import type {
   ExportItem,
   ProjectPresetKind,
@@ -2575,20 +2794,143 @@ import './App.css';
 type Screen = 'dashboard' | 'editor' | 'export';
 
 /**
- * Builds a VideoProject pre-configured for the chosen Quick Action preset.
- * 'podcast' reorders the default tracks so audio lanes come first.
- * 'video', 'storyboard', and 'recording' all map to the standard default
- * project for now — storyboard track rename and the recording UI are deferred
- * to a later editor-phase chat (per the integration brief).
+ * Builds a VideoProject configured for the chosen dashboard preset.
+ * Podcast moves audio tracks to the front and labels the first audio lane.
+ * Storyboard labels the first video lane.
+ * Recording intentionally uses the standard video project for now;
+ * the recording-specific editor UI is handled in a later phase.
  */
-function buildProjectForPreset(name: string, preset: ProjectPresetKind): VideoProject {
+function buildProjectForPreset(
+  name: string,
+  preset: ProjectPresetKind
+): VideoProject {
   const base = createDefaultProject(name);
-  if (preset === 'podcast') {
-    const audioTracks = base.tracks.filter((t) => t.kind === 'audio');
-    const otherTracks = base.tracks.filter((t) => t.kind !== 'audio');
-    return { ...base, tracks: [...audioTracks, ...otherTracks] };
+
+  const overlayTemplate = base.tracks.find(
+    (track) => track.kind === 'overlay'
+  );
+
+  const videoTemplate = base.tracks.find(
+    (track) => track.kind === 'video'
+  );
+
+  const audioTemplate = base.tracks.find(
+    (track) => track.kind === 'audio'
+  );
+
+  if (!overlayTemplate || !videoTemplate || !audioTemplate) {
+    return base;
   }
+
+  if (preset === 'video') {
+    return {
+      ...base,
+      tracks: [
+        {
+          ...overlayTemplate,
+          id: 'track-overlays',
+          name: 'Overlays',
+        },
+        {
+          ...videoTemplate,
+          id: 'track-vfx',
+          name: 'VFX',
+        },
+        {
+          ...videoTemplate,
+          id: 'track-main-video',
+          name: 'Main Video',
+        },
+        {
+          ...audioTemplate,
+          id: 'track-sfx',
+          name: 'SFX',
+        },
+        {
+          ...audioTemplate,
+          id: 'track-main-audio',
+          name: 'Main Audio',
+        },
+      ],
+    };
+  }
+
+  if (preset === 'storyboard') {
+    return {
+      ...base,
+      tracks: [
+        {
+          ...videoTemplate,
+          id: 'track-storyboard',
+          name: 'Storyboard',
+        },
+      ],
+    };
+  }
+
+  if (preset === 'podcast') {
+    return {
+      ...base,
+      tracks: [
+        {
+          ...audioTemplate,
+          id: 'track-podcast-audio',
+          name: 'Podcast Audio',
+        },
+      ],
+    };
+  }
+
+  // Recording deliberately retains the standard three default tracks.
   return base;
+}
+
+function readAudioDuration(file: File): Promise<number> {
+  return new Promise((resolve) => {
+    const audio = document.createElement('audio');
+    const objectUrl = URL.createObjectURL(file);
+
+    let finished = false;
+
+    const finish = (duration: number) => {
+      if (finished) return;
+
+      finished = true;
+      window.clearTimeout(timeoutId);
+
+      audio.removeEventListener('loadedmetadata', handleMetadata);
+      audio.removeEventListener('error', handleError);
+
+      audio.removeAttribute('src');
+      audio.load();
+
+      URL.revokeObjectURL(objectUrl);
+
+      resolve(
+        Number.isFinite(duration) && duration > 0
+          ? duration
+          : 8
+      );
+    };
+
+    const handleMetadata = () => {
+      finish(audio.duration);
+    };
+
+    const handleError = () => {
+      finish(8);
+    };
+
+    const timeoutId = window.setTimeout(() => {
+      finish(8);
+    }, 8000);
+
+    audio.preload = 'metadata';
+    audio.addEventListener('loadedmetadata', handleMetadata, { once: true });
+    audio.addEventListener('error', handleError, { once: true });
+    audio.src = objectUrl;
+    audio.load();
+  });
 }
 
 export function App() {
@@ -2608,9 +2950,20 @@ export function App() {
       const all = await listProjects();
       setProjects(all);
       const lastId = getLastActiveProjectId();
-      if (lastId) {
+
+      let bulkProjectId: string | null = null;
+
+      try {
+        bulkProjectId = localStorage.getItem('vertex.bulkUploadProjectId');
+      } catch {
+        // Ignore unavailable localStorage.
+      }
+
+      if (lastId && lastId !== bulkProjectId) {
         const found = all.find((p) => p.id === lastId) || null;
         setResumeCandidate(found);
+      } else {
+        setResumeCandidate(null);
       }
     })();
   }, []);
@@ -2634,15 +2987,111 @@ export function App() {
 
   const handleCreateProjectWithPreset = async (
     name: string,
-    preset: ProjectPresetKind
-  ) => {
-    setBlockingLabel('Creating project...');
+    preset: ProjectPresetKind,
+    files: File[] = []
+  ): Promise<void> => {
+    setBlockingLabel(
+      files.length > 0
+        ? 'Creating project and saving recordings...'
+        : 'Creating project...'
+    );
+
+    const baseProject = buildProjectForPreset(name, preset);
+    const storedAssetIds: string[] = [];
+
+    let savedProject: VideoProject | null = null;
+
     try {
-      const created = await saveProject(buildProjectForPreset(name, preset));
+      const assets: MediaAsset[] = [];
+
+      for (const file of files) {
+        const assetId = crypto.randomUUID();
+
+        const opfsPath = await saveMediaFile(
+          baseProject.id,
+          assetId,
+          file
+        );
+
+        storedAssetIds.push(assetId);
+
+        const type: MediaAsset['type'] = file.type.startsWith('video/')
+          ? 'video'
+          : file.type.startsWith('audio/')
+            ? 'audio'
+            : 'image';
+
+        const durationSec =
+          preset === 'podcast' && type === 'audio'
+            ? await readAudioDuration(file)
+            : undefined;
+
+        assets.push({
+          id: assetId,
+          name: file.name,
+          type,
+          mimeType: file.type || 'application/octet-stream',
+          size: file.size,
+          ...(durationSec !== undefined ? { durationSec } : {}),
+          opfsPath,
+          addedAt: Date.now(),
+        });
+      }
+
+      const clips: TimelineClip[] = [];
+
+      // Podcast: automatically place the microphone recording
+      // on its single audio track, starting at zero.
+      if (preset === 'podcast') {
+        const audioAsset = assets.find(
+          (asset) => asset.type === 'audio'
+        );
+
+        const audioTrack = baseProject.tracks.find(
+          (track) => track.kind === 'audio'
+        );
+
+        if (audioAsset && audioTrack) {
+          clips.push({
+            id: crypto.randomUUID(),
+            assetId: audioAsset.id,
+            trackId: audioTrack.id,
+            startSec: 0,
+            durationSec: audioAsset.durationSec ?? 8,
+            inPointSec: 0,
+            opacity: 1,
+            volume: 1,
+            label: audioAsset.name.replace(/\.[^.]+$/, ''),
+          });
+        }
+      }
+
+      savedProject = await saveProject({
+        ...baseProject,
+        assets,
+        clips,
+        updatedAt: Date.now(),
+      });
+
       await refreshProjects();
-      setActiveProject(created);
+
+      setActiveProject(savedProject);
       setResumeCandidate(null);
       setScreen('editor');
+    } catch (error) {
+      // If creation failed before the project was saved, clean up
+      // any media files that were already written to OPFS.
+      if (!savedProject) {
+        for (const assetId of storedAssetIds) {
+          try {
+            await deleteMediaFile(baseProject.id, assetId);
+          } catch {
+            // Best-effort cleanup.
+          }
+        }
+      }
+
+      throw error;
     } finally {
       setBlockingLabel(null);
     }
@@ -2696,7 +3145,10 @@ export function App() {
         // .vproj validator (importRawProjectBundle).
         file = await fetchCommunityTemplateFile(template);
       } else if (template.importUrl) {
-        const resolved = new URL(template.importUrl, import.meta.env.BASE_URL).toString();
+        const resolved = new URL(
+          template.importUrl,
+          window.location.origin
+        ).toString();
         const res = await fetch(resolved);
         if (!res.ok) {
           throw new Error(`Template fetch failed (${res.status})`);
@@ -2764,9 +3216,16 @@ export function App() {
 
   const handleUploadMediaFiles = async (files: File[]) => {
     if (files.length === 0) return;
+
+    const previousLastActiveProjectId = getLastActiveProjectId();
+
+    let bulkProjectId: string | null = null;
+
     setBlockingLabel('Uploading media...');
+
     try {
       let bulk = await getOrCreateBulkProject();
+      bulkProjectId = bulk.id;
       const newAssets: MediaAsset[] = [];
       for (const file of files) {
         const assetId = crypto.randomUUID();
@@ -2800,6 +3259,14 @@ export function App() {
         source: 'uploads',
       });
     } finally {
+      // Bulk Uploads is not an editor session. Saving its assets must
+      // never steal the user's last-active-project reference.
+      setLastActiveProjectId(
+        previousLastActiveProjectId === bulkProjectId
+          ? null
+          : previousLastActiveProjectId
+      );
+
       setBlockingLabel(null);
     }
   };
@@ -2903,6 +3370,14 @@ export function App() {
     if (items.length === 0) return;
     setBlockingLabel('Removing exports...');
     try {
+      // Remove persisted video files as well as their metadata.
+      for (const item of items) {
+        await deleteMediaFile(
+          EXPORTS_OPFS_PROJECT_ID,
+          item.id
+        );
+      }
+
       removeExportHistoryEntries(items.map((i) => i.id));
 
       // Revoke any ObjectURL that might still be attached.
@@ -2937,7 +3412,7 @@ export function App() {
         // ignore
       }
 
-  
+
       sendNotification({
         title: 'Exports removed',
         message: `${items.length} ${items.length === 1 ? 'export' : 'exports'} removed`,
@@ -2969,21 +3444,55 @@ export function App() {
   };
 
   const handleDownloadExport = async (item: ExportItem) => {
-    if (item.downloadUrl) {
+    let objectUrl: string | null = null;
+
+    try {
+      if (item.downloadUrl) {
+        const link = document.createElement('a');
+        link.href = item.downloadUrl;
+        link.download = item.fileName;
+        link.click();
+        return;
+      }
+
+      const file = await loadMediaFile(
+        EXPORTS_OPFS_PROJECT_ID,
+        item.id
+      );
+
+      if (!file) {
+        throw new Error(
+          'This export is not available in local storage. It may have been created before persistent export storage was enabled. Export the project again.'
+        );
+      }
+
+      objectUrl = URL.createObjectURL(file);
+
       const link = document.createElement('a');
-      link.href = item.downloadUrl;
+      link.href = objectUrl;
       link.download = item.fileName;
+
       document.body.appendChild(link);
       link.click();
       link.remove();
-      return;
+
+    } catch (error) {
+      sendNotification({
+        title: 'Download unavailable',
+        message: error instanceof Error
+          ? error.message.slice(0, 140)
+          : 'The saved export could not be loaded.',
+        kind: 'warning',
+        source: 'exports',
+      });
+    } finally {
+      if (objectUrl) {
+        window.setTimeout(
+          () => URL.revokeObjectURL(objectUrl),
+          30_000
+        );
+      }
     }
-    sendNotification({
-      title: 'Download unavailable',
-      message: 'Export file is not available for download yet.',
-      kind: 'info',
-      source: 'exports',
-    });
   };
 
   if (screen === 'editor' && activeProject) {
@@ -3230,7 +3739,7 @@ export interface DashboardProps {
     onImportProjectFile: (file: File) => Promise<void>;
 
     // Optional extensions (backwards compatible)
-    onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind) => void;
+    onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind, files?: File[]) => void | Promise<void>;
     onRemoveUploads?: (items: UploadItem[]) => void | Promise<void>;
     onUploadMediaFiles?: (files: File[]) => void | Promise<void>;
     onRenameUpload?: (item: UploadItem, newName: string) => void | Promise<void>;
@@ -8186,7 +8695,15 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
 }
 
 .dashboard-home-template-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
   flex: 0 0 268px;
+  min-width: 0;
+  padding: 0;
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
   transition: transform 0.14s ease, border-color 0.14s ease;
 }
 
@@ -8195,12 +8712,36 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   border-color: rgba(24, 165, 189, 0.55);
 }
 
+.dashboard-home-template-card:focus-visible {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: 2px;
+}
+
 .dashboard-home-template-preview {
+  display: block;
   height: 142px;
+  padding: 0;
+  overflow: hidden;
+  background: #0b0e13;
+}
+
+.dashboard-home-template-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dashboard-home-template-placeholder {
+  display: grid;
+  width: 100%;
+  height: 100%;
+  place-items: center;
   padding: 14px 16px;
-  font-size: 1rem;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  color: var(--text-secondary);
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
 }
 
 .dashboard-home-template-meta {
@@ -9074,14 +9615,18 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
 }
 
 .dashboard-projects-selection-bar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
   display: flex;
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
   padding: 10px 14px;
   border-radius: var(--radius-md);
-  background: var(--accent-soft);
+  background: var(--bg-elevated);
   border: 1px solid rgba(24, 165, 189, 0.45);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
 }
 
 .dashboard-projects-selection-count {
@@ -9960,6 +10505,510 @@ export const ConfirmDeleteModal: React.FC<ConfirmDeleteModalProps> = ({
   font-size: 0.78rem;
 }
 
+/* Home uses the Projects thumbnail geometry, but is not a selectable card. */
+.dashboard-home-project-card .dashboard-projects-card-thumb {
+  cursor: default;
+}
+
+/* Recording modal */
+.dashboard-recording-modal {
+  width: 560px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+.dashboard-recording-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.dashboard-recording-header > div:first-child {
+  min-width: 0;
+}
+
+.dashboard-recording-status {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+
+.dashboard-recording-status.is-recording {
+  color: #ff9aa8;
+  border-color: rgba(217, 72, 95, 0.5);
+}
+
+.dashboard-recording-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.dashboard-recording-dot.is-recording {
+  background: #e5485d;
+  box-shadow: 0 0 0 3px rgba(229, 72, 93, 0.15);
+  animation: dashboard-recording-pulse 1.2s ease-in-out infinite;
+}
+
+.dashboard-recording-timer {
+  padding: 12px 0;
+  color: var(--text-primary);
+  font-size: 2rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-align: center;
+}
+
+.dashboard-recording-preview {
+  display: block;
+  width: 100%;
+  max-height: 300px;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: #05080c;
+}
+
+.dashboard-recording-meter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 42px;
+  padding: 8px 16px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.dashboard-recording-meter span {
+  width: 5px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--accent);
+  opacity: 0.45;
+}
+
+.dashboard-recording-meter.is-recording span {
+  opacity: 1;
+  animation: dashboard-recording-meter 650ms ease-in-out infinite alternate;
+}
+
+.dashboard-recording-meter.is-recording span:nth-child(2n) {
+  animation-delay: 180ms;
+}
+
+.dashboard-recording-meter.is-recording span:nth-child(3n) {
+  animation-delay: 320ms;
+}
+
+.dashboard-recording-note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
+.dashboard-recording-error {
+  padding: 10px 12px;
+  border: 1px solid rgba(217, 72, 95, 0.55);
+  border-radius: var(--radius-sm);
+  background: rgba(217, 72, 95, 0.12);
+  color: #ffabb7;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.dashboard-recording-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+@keyframes dashboard-recording-pulse {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes dashboard-recording-meter {
+  from {
+    height: 7px;
+  }
+
+  to {
+    height: 30px;
+  }
+}
+
+/* Recording preset wizard */
+
+.dashboard-preset-recording-modal {
+  width: 560px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+}
+
+.dashboard-preset-recording-options {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 16px 0;
+}
+
+.dashboard-preset-recording-choice {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.dashboard-preset-recording-choice:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.dashboard-preset-recording-choice input {
+  flex: 0 0 auto;
+  accent-color: var(--accent);
+}
+
+.dashboard-preset-recording-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dashboard-preset-recording-choice-copy strong {
+  color: var(--text-primary);
+  font-size: 0.86rem;
+}
+
+.dashboard-preset-recording-choice-copy > span {
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+}
+
+.dashboard-preset-recording-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 18px 0;
+}
+
+.dashboard-preset-recording-list h4 {
+  margin: 0 0 4px;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.dashboard-preset-recording-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+}
+
+.dashboard-preset-recording-row > div {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.dashboard-preset-recording-row strong {
+  color: var(--text-primary);
+  font-size: 0.82rem;
+}
+
+.dashboard-preset-recording-row span {
+  color: var(--text-secondary);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.dashboard-preset-recording-row button {
+  flex: 0 0 auto;
+}
+
+/* Recording preset mode selector */
+
+.dashboard-preset-recording-mode {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px;
+  margin: 12px 0;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.dashboard-preset-recording-mode > strong {
+  color: var(--text-primary);
+  font-size: 0.82rem;
+}
+
+.dashboard-preset-recording-mode label {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  cursor: pointer;
+}
+
+.dashboard-preset-recording-mode input {
+  accent-color: var(--accent);
+}
+
+.dashboard-multi-recording-previews {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+
+.dashboard-multi-recording-preview {
+  min-width: 0;
+  padding: 9px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.dashboard-multi-recording-preview strong {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  text-transform: capitalize;
+}
+
+.dashboard-multi-recording-preview video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: contain;
+  background: #05080c;
+  border-radius: var(--radius-sm);
+}
+
+.dashboard-recording-audio-preview {
+  display: grid;
+  min-height: 90px;
+  place-items: center;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+}
+
+/* Local Tutorials Catalog */
+
+.dashboard-tutorials-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.dashboard-tutorials-refresh-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-tutorials-refresh-btn svg {
+  flex: 0 0 auto;
+}
+
+.dashboard-tutorials-refresh-btn svg.is-spinning {
+  animation: dashboard-tutorial-refresh 0.8s linear infinite;
+}
+
+.dashboard-tutorials-notice {
+  margin: -10px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.dashboard-tutorials-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 160px;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.dashboard-tutorials-spinner {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: dashboard-tutorial-refresh 0.8s linear infinite;
+}
+
+.dashboard-tutorial-fallback-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+}
+
+.dashboard-tutorial-fallback-image + .dashboard-tutorial-play-btn {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes dashboard-tutorial-refresh {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Tutorial playback overlay */
+
+.dashboard-tutorial-player {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #05080c;
+}
+
+.dashboard-tutorial-player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dashboard-tutorial-player-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    transparent 55%,
+    rgba(4, 9, 16, 0.22)
+  );
+}
+
+.dashboard-tutorial-player-overlay .dashboard-tutorial-play-btn {
+  pointer-events: auto;
+  width: 66px;
+  height: 66px;
+  border: 2px solid var(--accent);
+  color: var(--accent);
+  background: rgba(5, 13, 22, 0.82);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.dashboard-tutorial-player-overlay .dashboard-tutorial-play-btn:hover {
+  transform: scale(1.09);
+  background: var(--accent-soft);
+  box-shadow: 0 0 24px rgba(24, 165, 189, 0.28);
+}
+
+.dashboard-tutorial-player-overlay .dashboard-tutorial-duration {
+  pointer-events: none;
+}
+
+/* Tutorial chapter controls */
+
+.dashboard-tutorial-chapters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.dashboard-tutorial-chapter-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.dashboard-tutorial-chapter-btn:hover {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.dashboard-tutorial-chapter-btn.is-active {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(24, 165, 189, 0.12);
+}
+
+.dashboard-tutorial-chapter-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
 
 -- src/dashboard/DashboardActionsDock.tsx
 import React, { useState } from 'react';
@@ -10116,7 +11165,7 @@ export const DashboardActionsDock: React.FC<DashboardActionsDockProps> = ({
 
 
 -- src/dashboard/DashboardShell.tsx
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import type { DashboardShellProps, DashboardTabId, ProjectPresetKind } from './types';
 import { PRESET_OPTIONS } from './mockDashboardData';
 import { DashboardTopbar } from './DashboardTopbar';
@@ -10127,6 +11176,9 @@ import { TutorialsTab } from './tabs/TutorialsTab';
 import { TemplatesTab } from './tabs/TemplatesTab';
 import { UploadsTab } from './tabs/UploadsTab';
 import { ExportsTab } from './tabs/ExportsTab';
+import { RecordingModal } from './RecordingModal';
+import { PresetRecordingModal } from './PresetRecordingModal';
+import { sendNotification } from '../notifications/notificationStore';
 import './dashboard.css';
 
 export const DashboardShell: React.FC<DashboardShellProps> = ({
@@ -10149,31 +11201,121 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
   onUseTemplate,
 }) => {
   const [activeTab, setActiveTab] = useState<DashboardTabId>('home');
+  const [recordingPresetOpen, setRecordingPresetOpen] = useState(false);
+  const [podcastRecordingOpen, setPodcastRecordingOpen] = useState(false);
 
-    /**
-   * Bulk Uploads is a hidden container project (owned by App's upload pipeline)
-   * that stores cross-project media for the Uploads tab. It must never surface
-   * in ProjectsTab's project list or folder counts.
+  /**
+   * Bulk Uploads is a hidden container project. Keep it in storage and in the
+   * complete project list for Uploads, but hide it from Home and Projects.
    */
-  const visibleProjectsForTab = React.useMemo(() => {
-    let bulkId: string | null = null;
+  const [bulkUploadProjectId, setBulkUploadProjectId] = useState<string | null>(() => {
     try {
-      bulkId = localStorage.getItem('vertex.bulkUploadProjectId');
+      return localStorage.getItem('vertex.bulkUploadProjectId');
     } catch {
-      // ignore
+      return null;
     }
-    if (!bulkId) return projects;
-    return projects.filter((p) => p.id !== bulkId);
+  });
+
+  useEffect(() => {
+    const syncBulkUploadProjectId = () => {
+      try {
+        setBulkUploadProjectId(localStorage.getItem('vertex.bulkUploadProjectId'));
+      } catch {
+        setBulkUploadProjectId(null);
+      }
+    };
+
+    // Also catches same-tab updates after App refreshes the projects list.
+    syncBulkUploadProjectId();
+
+    // Keep this correct if another browser tab changes the hidden project ID.
+    window.addEventListener('storage', syncBulkUploadProjectId);
+    return () => window.removeEventListener('storage', syncBulkUploadProjectId);
   }, [projects]);
+
+  const visibleProjects = React.useMemo(() => {
+    if (!bulkUploadProjectId) return projects;
+    return projects.filter((project) => project.id !== bulkUploadProjectId);
+  }, [projects, bulkUploadProjectId]);
 
   const handleCreatePreset = useCallback(
     (preset: ProjectPresetKind) => {
-      const option = PRESET_OPTIONS.find((o) => o.kind === preset);
+      const option = PRESET_OPTIONS.find(
+        (item) => item.kind === preset
+      );
+
       const name = option?.defaultName ?? 'Untitled Project';
+
+      // Recording uses the multiple-source recording wizard.
+      if (preset === 'recording') {
+        setRecordingPresetOpen(true);
+        return;
+      }
+
+      // Podcast records microphone audio only.
+      if (preset === 'podcast') {
+        setPodcastRecordingOpen(true);
+        return;
+      }
+
       if (onCreateProjectWithPreset) {
-        onCreateProjectWithPreset(name, preset);
+        void onCreateProjectWithPreset(name, preset);
       } else {
         onCreateProject(name);
+      }
+    },
+    [onCreateProject, onCreateProjectWithPreset]
+  );
+
+  const handleCreateRecordedProject = useCallback(
+    async (files: File[]) => {
+      const option = PRESET_OPTIONS.find(
+        (item) => item.kind === 'recording'
+      );
+
+      const name = option?.defaultName ?? 'Untitled Recording';
+
+      if (onCreateProjectWithPreset) {
+        await onCreateProjectWithPreset(
+          name,
+          'recording',
+          files
+        );
+      } else {
+        onCreateProject(name);
+      }
+    },
+    [onCreateProject, onCreateProjectWithPreset]
+  );
+
+  const handlePodcastRecorded = useCallback(
+    async (file: File) => {
+      const option = PRESET_OPTIONS.find(
+        (item) => item.kind === 'podcast'
+      );
+
+      const name = option?.defaultName ?? 'Untitled Podcast';
+
+      try {
+        if (onCreateProjectWithPreset) {
+          await onCreateProjectWithPreset(
+            name,
+            'podcast',
+            [file]
+          );
+        } else {
+          onCreateProject(name);
+        }
+      } catch (err) {
+        sendNotification({
+          title: 'Podcast project creation failed',
+          message:
+            err instanceof Error
+              ? err.message
+              : 'The recording could not be saved to the project.',
+          kind: 'warning',
+          source: 'dashboard',
+        });
       }
     },
     [onCreateProject, onCreateProjectWithPreset]
@@ -10201,12 +11343,17 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
         <main className="dashboard-main">
           {activeTab === 'home' && (
             <HomeTab
-              projects={projects}
-              resumeProject={resumeProject}
+              projects={visibleProjects}
+              resumeProject={
+                resumeProject?.id === bulkUploadProjectId
+                  ? null
+                  : resumeProject
+              }
               onDismissResume={onDismissResume}
               onOpenProject={onOpenProject}
               onDeleteProject={onDeleteProject}
               onCreatePreset={handleCreatePreset}
+              onUseTemplate={onUseTemplate}
               onNavigateToProjects={handleNavigateToProjects}
               onNavigateToTemplates={handleNavigateToTemplates}
             />
@@ -10214,7 +11361,7 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
 
           {activeTab === 'projects' && (
             <ProjectsTab
-              projects={visibleProjectsForTab}
+              projects={visibleProjects}
               onCreateProject={onCreateProject}
               onOpenProject={onOpenProject}
               onDeleteProject={onDeleteProject}
@@ -10251,6 +11398,19 @@ export const DashboardShell: React.FC<DashboardShellProps> = ({
           )}
         </main>
       </div>
+
+      <PresetRecordingModal
+        open={recordingPresetOpen}
+        onClose={() => setRecordingPresetOpen(false)}
+        onCreateProject={handleCreateRecordedProject}
+      />
+
+      <RecordingModal
+        open={podcastRecordingOpen}
+        kind="audio"
+        onClose={() => setPodcastRecordingOpen(false)}
+        onRecorded={handlePodcastRecorded}
+      />
     </div>
   );
 };
@@ -10759,8 +11919,17 @@ export const DashboardTopbar: React.FC<DashboardTopbarProps> = ({
 
 
 -- src/dashboard/ExportPreviewModal.tsx
-import React, { useEffect, useId, useRef } from 'react';
+import React, {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+} from 'react';
+
 import type { ExportItem } from './types';
+
+import { loadMediaFile } from '../storage/opfs';
+import { EXPORTS_OPFS_PROJECT_ID } from '../export/exportHistory';
 
 export interface ExportPreviewModalProps {
   item: ExportItem | null;
@@ -10769,30 +11938,50 @@ export interface ExportPreviewModalProps {
 }
 
 function formatBytes(bytes?: number): string {
-  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) return '—';
+  if (!bytes || !Number.isFinite(bytes) || bytes <= 0) {
+    return '—';
+  }
+
   const units = ['B', 'KB', 'MB', 'GB'];
+
   let idx = 0;
-  let val = bytes;
-  while (val >= 1024 && idx < units.length - 1) {
-    val /= 1024;
+  let value = bytes;
+
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
     idx += 1;
   }
-  return `${val.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
+
+  return `${value.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
 function formatDuration(sec?: number): string {
-  if (sec === undefined || !Number.isFinite(sec) || sec < 0) return '—';
+  if (sec === undefined || !Number.isFinite(sec) || sec < 0) {
+    return '—';
+  }
+
   const total = Math.floor(sec);
   const hours = Math.floor(total / 3600);
-  const mins = Math.floor((total % 3600) / 60);
-  const rem = total % 60;
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+
   if (hours > 0) {
-    return `${String(hours).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+    return [
+      String(hours).padStart(2, '0'),
+      String(minutes).padStart(2, '0'),
+      String(seconds).padStart(2, '0'),
+    ].join(':');
   }
-  return `${String(mins).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+
+  return [
+    String(minutes).padStart(2, '0'),
+    String(seconds).padStart(2, '0'),
+  ].join(':');
 }
 
-export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
+export const ExportPreviewModal: React.FC<
+  ExportPreviewModalProps
+> = ({
   item,
   onClose,
   onDownload,
@@ -10800,23 +11989,78 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
   const titleId = useId();
   const doneBtnRef = useRef<HTMLButtonElement | null>(null);
 
+  const [playbackUrl, setPlaybackUrl] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
   useEffect(() => {
-    if (!item) return;
+    if (!item) {
+      setPlaybackUrl(null);
+      setLoading(false);
+      setLoadError(null);
+      return;
+    }
+
+    let cancelled = false;
+    let createdUrl: string | null = null;
+
+    setPlaybackUrl(null);
+    setLoading(true);
+    setLoadError(null);
+
     doneBtnRef.current?.focus();
 
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
+    loadMediaFile(EXPORTS_OPFS_PROJECT_ID, item.id)
+      .then((file) => {
+        if (cancelled) return;
+
+        if (!file) {
+          setLoadError(
+            'This export is not stored in local preview storage. Exports created before persistent export storage was enabled must be exported again.'
+          );
+          return;
+        }
+
+        createdUrl = URL.createObjectURL(file);
+        setPlaybackUrl(createdUrl);
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setLoadError(
+            error instanceof Error
+              ? error.message
+              : 'Unable to load the saved export.'
+          );
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setLoading(false);
+        }
+      });
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
         onClose();
       }
     };
+
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [item, onClose]);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('keydown', handleKeyDown);
+
+      if (createdUrl) {
+        URL.revokeObjectURL(createdUrl);
+      }
+    };
+  }, [item?.id, onClose]);
 
   if (!item) return null;
 
-  const hasPlayableFile = Boolean(item.downloadUrl);
+  const hasPlayableFile = Boolean(playbackUrl);
 
   return (
     <div
@@ -10829,15 +12073,20 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       >
         <div className="dashboard-uploads-viewer-header">
           <div className="dashboard-uploads-viewer-title-wrap">
             <span className={`dashboard-status-badge ${item.status}`}>
               {item.status}
             </span>
-            <h3 id={titleId} className="dashboard-uploads-viewer-title" title={item.fileName}>
-              Viewing - {item.fileName}
+
+            <h3
+              id={titleId}
+              className="dashboard-uploads-viewer-title"
+              title={item.fileName}
+            >
+              {item.fileName}
             </h3>
           </div>
 
@@ -10851,6 +12100,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                 Download
               </button>
             )}
+
             <button
               ref={doneBtnRef}
               type="button"
@@ -10865,9 +12115,10 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
         <div className="dashboard-uploads-viewer-stage">
           {hasPlayableFile ? (
             <video
-              src={item.downloadUrl}
+              src={playbackUrl ?? undefined}
               controls
               playsInline
+              preload="metadata"
               className="dashboard-uploads-viewer-video"
             />
           ) : (
@@ -10880,6 +12131,7 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                     aria-hidden="true"
                     className="dashboard-uploads-thumb-backdrop"
                   />
+
                   <img
                     src={item.coverUrl}
                     alt={item.fileName}
@@ -10887,11 +12139,23 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
                   />
                 </>
               )}
+
               <div className="dashboard-exports-viewer-notice">
-                <strong>Rendered file playback unavailable</strong>
-                <span>
-                  Final rendered export playback and download are pending export pipeline storage wiring.
-                </span>
+                {loading ? (
+                  <>
+                    <strong>Loading export...</strong>
+                    <span>
+                      Retrieving the rendered file from local storage.
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <strong>Playback unavailable</strong>
+                    <span>
+                      {loadError ?? 'The rendered video could not be loaded.'}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           )}
@@ -10902,7 +12166,18 @@ export const ExportPreviewModal: React.FC<ExportPreviewModalProps> = ({
           <span>Status: {item.status.toUpperCase()}</span>
           <span>Duration: {formatDuration(item.durationSec)}</span>
           <span>Size: {formatBytes(item.sizeBytes)}</span>
-          <span>Created: {new Date(item.createdAt).toLocaleString()}</span>
+
+          {item.resolution && (
+            <span>Resolution: {item.resolution}</span>
+          )}
+
+          {item.fps && (
+            <span>Frame rate: {item.fps} FPS</span>
+          )}
+
+          <span>
+            Created: {new Date(item.createdAt).toLocaleString()}
+          </span>
         </div>
       </div>
     </div>
@@ -10971,7 +12246,9 @@ export const MediaPreviewModal: React.FC<MediaPreviewModalProps> = ({
   if (!item) return null;
 
   const durationLabel = formatDuration(item.durationSec ?? item.asset.durationSec);
-  const sourceLabel = item.isBulkUpload ? 'Bulk upload' : `Project: ${item.projectName}`;
+  const sourceLabel = item.isBulkUpload
+  ? 'Bulk Uploads'
+  : `Project: ${item.projectName}`;
 
   const handleZoomOut = () => {
     setZoom((prev) => {
@@ -11411,6 +12688,881 @@ export const FEEDBACK_WEBHOOK_URL: string =
   '';
 
 
+-- src/dashboard/MultiRecordingModal.tsx
+import React, {
+    useCallback,
+    useEffect,
+    useRef,
+    useState,
+} from 'react';
+
+import type { RecordingKind } from './RecordingModal';
+
+interface RecordedSource {
+    kind: RecordingKind;
+    file: File;
+}
+
+interface MultiRecordingModalProps {
+    open: boolean;
+    kinds: RecordingKind[];
+    onClose: () => void;
+    onRecorded: (files: RecordedSource[]) => void | Promise<void>;
+}
+
+type Status = 'idle' | 'requesting' | 'recording' | 'stopping';
+
+function getMimeType(kind: RecordingKind): string | undefined {
+    if (typeof MediaRecorder === 'undefined') return undefined;
+
+    const candidates =
+        kind === 'audio'
+            ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+            : [
+                'video/webm;codecs=vp9',
+                'video/webm;codecs=vp8',
+                'video/webm',
+                'video/mp4',
+            ];
+
+    return candidates.find((type) =>
+        MediaRecorder.isTypeSupported(type)
+    );
+}
+
+function makeFileName(kind: RecordingKind, extension: string): string {
+    const now = new Date();
+
+    const date = [
+        now.getFullYear(),
+        String(now.getMonth() + 1).padStart(2, '0'),
+        String(now.getDate()).padStart(2, '0'),
+    ].join('-');
+
+    const time = [
+        String(now.getHours()).padStart(2, '0'),
+        String(now.getMinutes()).padStart(2, '0'),
+        String(now.getSeconds()).padStart(2, '0'),
+    ].join('');
+
+    return `Recording ${kind} ${date} ${time}.${extension}`;
+}
+
+function formatTimer(milliseconds: number): string {
+    const total = Math.floor(milliseconds / 1000);
+    const hours = Math.floor(total / 3600);
+    const minutes = Math.floor((total % 3600) / 60);
+    const seconds = total % 60;
+
+    return hours > 0
+        ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+        : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
+}
+
+function getErrorMessage(error: unknown): string {
+    if (
+        error instanceof DOMException &&
+        error.name === 'NotAllowedError'
+    ) {
+        return 'Capture permission was denied. Allow the requested devices and try again.';
+    }
+
+    if (
+        error instanceof DOMException &&
+        error.name === 'NotFoundError'
+    ) {
+        return 'A required microphone or camera could not be found.';
+    }
+
+    return error instanceof Error
+        ? error.message
+        : 'The selected recording sources could not be started.';
+}
+
+export const MultiRecordingModal: React.FC<
+    MultiRecordingModalProps
+> = ({
+    open,
+    kinds,
+    onClose,
+    onRecorded,
+}) => {
+        const [status, setStatus] = useState<Status>('idle');
+        const [elapsedMs, setElapsedMs] = useState(0);
+        const [error, setError] = useState<string | null>(null);
+
+        const streamsRef = useRef<
+            Partial<Record<RecordingKind, MediaStream>>
+        >({});
+
+        const recordersRef = useRef<
+            Partial<Record<RecordingKind, MediaRecorder>>
+        >({});
+
+        const chunksRef = useRef<
+            Partial<Record<RecordingKind, Blob[]>>
+        >({});
+
+        const videoRefs = useRef<
+            Partial<Record<RecordingKind, HTMLVideoElement | null>>
+        >({});
+
+        const cancelledRef = useRef(false);
+        const startedAtRef = useRef<number | null>(null);
+
+        const stopTracks = useCallback(() => {
+            Object.values(streamsRef.current).forEach((stream) => {
+                stream?.getTracks().forEach((track) => track.stop());
+            });
+
+            streamsRef.current = {};
+        }, []);
+
+        const clearRecorders = useCallback(() => {
+            Object.values(recordersRef.current).forEach((recorder) => {
+                if (!recorder) return;
+
+                recorder.ondataavailable = null;
+                recorder.onerror = null;
+                recorder.onstop = null;
+
+                if (recorder.state !== 'inactive') {
+                    try {
+                        recorder.stop();
+                    } catch {
+                        // Tracks are also stopped independently.
+                    }
+                }
+            });
+
+            recordersRef.current = {};
+            chunksRef.current = {};
+        }, []);
+
+        useEffect(() => {
+            if (!open || status !== 'recording') return;
+
+            const update = () => {
+                if (startedAtRef.current !== null) {
+                    setElapsedMs(Date.now() - startedAtRef.current);
+                }
+            };
+
+            const interval = window.setInterval(update, 250);
+            return () => window.clearInterval(interval);
+        }, [open, status]);
+
+        useEffect(() => {
+            for (const kind of kinds) {
+                const video = videoRefs.current[kind];
+                const stream = streamsRef.current[kind];
+
+                if (!video || !stream || kind === 'audio') continue;
+
+                video.srcObject = stream;
+                void video.play().catch(() => {
+                    // Browser may delay muted video preview playback.
+                });
+            }
+        }, [kinds, status]);
+
+        useEffect(() => {
+            return () => {
+                cancelledRef.current = true;
+                clearRecorders();
+                stopTracks();
+            };
+        }, [clearRecorders, stopTracks]);
+
+        const startRecording = async () => {
+            if (status !== 'idle' || kinds.length === 0) return;
+
+            setError(null);
+            setElapsedMs(0);
+            cancelledRef.current = false;
+            setStatus('requesting');
+
+            if (typeof MediaRecorder === 'undefined') {
+                setError('This browser does not support MediaRecorder.');
+                setStatus('idle');
+                return;
+            }
+
+            if (!navigator.mediaDevices) {
+                setError('Media capture is unavailable in this browser or security context.');
+                setStatus('idle');
+                return;
+            }
+
+            if (
+                kinds.includes('screen') &&
+                typeof navigator.mediaDevices.getDisplayMedia !== 'function'
+            ) {
+                setError('This browser does not support screen capture.');
+                setStatus('idle');
+                return;
+            }
+
+            try {
+                // Start all permission requests from this user interaction.
+                // Camera and screen captures intentionally exclude audio.
+                const requests = kinds.map(async (kind) => {
+                    let stream: MediaStream;
+
+                    if (kind === 'screen') {
+                        stream = await navigator.mediaDevices.getDisplayMedia({
+                            video: true,
+                            audio: false,
+                        });
+                    } else if (kind === 'camera') {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            video: true,
+                            audio: false,
+                        });
+                    } else {
+                        stream = await navigator.mediaDevices.getUserMedia({
+                            audio: true,
+                        });
+                    }
+
+                    return { kind, stream };
+                });
+
+                const results = await Promise.allSettled(requests);
+
+                const failures = results.filter(
+                    (result) => result.status === 'rejected'
+                );
+
+                if (failures.length > 0) {
+                    results.forEach((result) => {
+                        if (result.status === 'fulfilled') {
+                            result.value.stream.getTracks().forEach((track) => track.stop());
+                        }
+                    });
+
+                    throw failures[0].status === 'rejected'
+                        ? failures[0].reason
+                        : new Error('Unable to acquire recording streams.');
+                }
+
+                if (cancelledRef.current) {
+                    results.forEach((result) => {
+                        if (result.status === 'fulfilled') {
+                            result.value.stream.getTracks().forEach((track) => track.stop());
+                        }
+                    });
+                    return;
+                }
+
+                const captured = results.map((result) =>
+                    result.status === 'fulfilled' ? result.value : null
+                ).filter(
+                    (value): value is { kind: RecordingKind; stream: MediaStream } =>
+                        value !== null
+                );
+
+                for (const { kind, stream } of captured) {
+                    streamsRef.current[kind] = stream;
+                    chunksRef.current[kind] = [];
+
+                    const mimeType = getMimeType(kind);
+
+                    const recorder = mimeType
+                        ? new MediaRecorder(stream, { mimeType })
+                        : new MediaRecorder(stream);
+
+                    recordersRef.current[kind] = recorder;
+
+                    recorder.ondataavailable = (event: BlobEvent) => {
+                        if (event.data.size > 0) {
+                            chunksRef.current[kind]?.push(event.data);
+                        }
+                    };
+
+                    recorder.onerror = () => {
+                        setError(`The ${kind} recorder encountered an error.`);
+                    };
+
+                    recorder.start(250);
+                }
+
+                startedAtRef.current = Date.now();
+                setStatus('recording');
+            } catch (captureError) {
+                stopTracks();
+                clearRecorders();
+                setError(getErrorMessage(captureError));
+                setStatus('idle');
+            }
+        };
+
+        const stopRecording = async () => {
+            if (status !== 'recording') return;
+
+            setStatus('stopping');
+
+            const recorded: RecordedSource[] = [];
+
+            try {
+                // Request every recorder to stop before awaiting any of them.
+                const blobs = await Promise.all(
+                    kinds.map((kind) => {
+                        const recorder = recordersRef.current[kind];
+
+                        if (!recorder) {
+                            return Promise.resolve<Blob | null>(null);
+                        }
+
+                        return new Promise<Blob>((resolve, reject) => {
+                            const mimeType =
+                                recorder.mimeType ||
+                                getMimeType(kind) ||
+                                (kind === 'audio' ? 'audio/webm' : 'video/webm');
+
+                            recorder.onstop = () => {
+                                resolve(
+                                    new Blob(chunksRef.current[kind] ?? [], {
+                                        type: mimeType,
+                                    })
+                                );
+                            };
+
+                            recorder.onerror = () => {
+                                reject(new Error(`${kind} recording failed.`));
+                            };
+
+                            if (recorder.state === 'inactive') {
+                                resolve(
+                                    new Blob(chunksRef.current[kind] ?? [], {
+                                        type: mimeType,
+                                    })
+                                );
+                            } else {
+                                recorder.stop();
+                            }
+                        });
+                    })
+                );
+
+                for (let index = 0; index < kinds.length; index++) {
+                    const kind = kinds[index];
+                    const blob = blobs[index];
+
+                    if (!blob || blob.size === 0) {
+                        throw new Error(`${kind} recording produced an empty file.`);
+                    }
+
+                    const mimeType =
+                        blob.type ||
+                        (kind === 'audio' ? 'audio/webm' : 'video/webm');
+
+                    const extension = mimeType.toLowerCase().includes('mp4')
+                        ? 'mp4'
+                        : 'webm';
+
+                    recorded.push({
+                        kind,
+                        file: new File(
+                            [blob],
+                            makeFileName(kind, extension),
+                            { type: mimeType }
+                        ),
+                    });
+                }
+
+                await onRecorded(recorded);
+            } catch (stopError) {
+                setError(getErrorMessage(stopError));
+            } finally {
+                clearRecorders();
+                stopTracks();
+                startedAtRef.current = null;
+                setElapsedMs(0);
+                setStatus('idle');
+
+                if (!cancelledRef.current) {
+                    onClose();
+                }
+            }
+        };
+
+        const cancelRecording = () => {
+            cancelledRef.current = true;
+
+            clearRecorders();
+
+            try {
+                stopTracks();
+            } finally {
+                startedAtRef.current = null;
+                setElapsedMs(0);
+                setStatus('idle');
+                onClose();
+            }
+        };
+
+        if (!open) return null;
+
+        return (
+            <div
+                className="dashboard-modal-backdrop"
+                role="presentation"
+                onClick={cancelRecording}
+            >
+                <div
+                    className="dashboard-modal dashboard-recording-modal"
+                    role="dialog"
+                    aria-modal="true"
+                    aria-labelledby="multi-recording-title"
+                    onClick={(event) => event.stopPropagation()}
+                >
+                    <h3 id="multi-recording-title" className="dashboard-confirm-title">
+                        Simultaneous recording
+                    </h3>
+
+                    <p className="dashboard-confirm-body">
+                        All selected sources start and stop together. Camera and screen
+                        recordings contain video only; microphone audio is recorded
+                        separately.
+                    </p>
+
+                    <div className="dashboard-recording-timer dashboard-mono">
+                        {formatTimer(elapsedMs)}
+                    </div>
+
+                    <div className="dashboard-multi-recording-previews">
+                        {kinds.map((kind) => (
+                            <div key={kind} className="dashboard-multi-recording-preview">
+                                <strong>{kind === 'audio'
+                                    ? 'Microphone'
+                                    : kind === 'camera'
+                                        ? 'Camera'
+                                        : 'Screen'}</strong>
+
+                                {kind === 'audio' ? (
+                                    <div className="dashboard-recording-audio-preview">
+                                        Microphone capture
+                                    </div>
+                                ) : (
+                                    <video
+                                        ref={(element) => {
+                                            videoRefs.current[kind] = element;
+                                            if (element && streamsRef.current[kind]) {
+                                                element.srcObject = streamsRef.current[kind] ?? null;
+                                            }
+                                        }}
+                                        muted
+                                        playsInline
+                                        autoPlay
+                                    />
+                                )}
+                            </div>
+                        ))}
+                    </div>
+
+                    {error && (
+                        <div className="dashboard-recording-error" role="alert">
+                            {error}
+                        </div>
+                    )}
+
+                    <div className="dashboard-recording-actions">
+                        <button
+                            type="button"
+                            className="btn-ghost btn-sm"
+                            onClick={cancelRecording}
+                            disabled={status === 'stopping'}
+                        >
+                            Cancel
+                        </button>
+
+                        {status === 'idle' && (
+                            <button
+                                type="button"
+                                className="btn-primary btn-sm"
+                                onClick={() => void startRecording()}
+                            >
+                                Start all recordings
+                            </button>
+                        )}
+
+                        {status === 'requesting' && (
+                            <button type="button" className="btn-secondary btn-sm" disabled>
+                                Requesting permissions...
+                            </button>
+                        )}
+
+                        {status === 'recording' && (
+                            <button
+                                type="button"
+                                className="btn-danger btn-sm"
+                                onClick={() => void stopRecording()}
+                            >
+                                Stop all recordings
+                            </button>
+                        )}
+
+                        {status === 'stopping' && (
+                            <button type="button" className="btn-secondary btn-sm" disabled>
+                                Saving...
+                            </button>
+                        )}
+                    </div>
+                </div>
+            </div>
+        );
+    };
+
+
+-- src/dashboard/PresetRecordingModal.tsx
+import React, { useEffect, useState } from 'react';
+
+import {
+  RecordingModal,
+  type RecordingKind,
+} from './RecordingModal';
+
+import { MultiRecordingModal } from './MultiRecordingModal';
+
+interface RecordedSource {
+  kind: RecordingKind;
+  file: File;
+}
+
+interface PresetRecordingModalProps {
+  open: boolean;
+  onClose: () => void;
+  onCreateProject: (files: File[]) => void | Promise<void>;
+}
+
+type RecordingMode = 'separate' | 'simultaneous';
+
+const OPTIONS: Array<{
+  kind: RecordingKind;
+  label: string;
+  description: string;
+}> = [
+  {
+    kind: 'screen',
+    label: 'Screen',
+    description: 'Capture a screen, window or browser tab.',
+  },
+  {
+    kind: 'camera',
+    label: 'Camera',
+    description: 'Capture camera video without microphone audio.',
+  },
+  {
+    kind: 'audio',
+    label: 'Audio',
+    description: 'Capture microphone audio independently.',
+  },
+];
+
+export const PresetRecordingModal: React.FC<
+  PresetRecordingModalProps
+> = ({
+  open,
+  onClose,
+  onCreateProject,
+}) => {
+  const [selected, setSelected] = useState<
+    Record<RecordingKind, boolean>
+  >({
+    screen: false,
+    camera: false,
+    audio: false,
+  });
+
+  const [mode, setMode] = useState<RecordingMode>('separate');
+
+  const [capturedFiles, setCapturedFiles] = useState<
+    Partial<Record<RecordingKind, File>>
+  >({});
+
+  const [recordingKind, setRecordingKind] =
+    useState<RecordingKind | null>(null);
+
+  const [simultaneousOpen, setSimultaneousOpen] = useState(false);
+
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+
+    setSelected({
+      screen: false,
+      camera: false,
+      audio: false,
+    });
+
+    setMode('separate');
+    setCapturedFiles({});
+    setRecordingKind(null);
+    setSimultaneousOpen(false);
+    setSaving(false);
+    setError(null);
+  }, [open]);
+
+  const selectedOptions = OPTIONS.filter(
+    (option) => selected[option.kind]
+  );
+
+  const allRecorded =
+    selectedOptions.length > 0 &&
+    selectedOptions.every(
+      (option) => Boolean(capturedFiles[option.kind])
+    );
+
+  const handleToggle = (
+    kind: RecordingKind,
+    checked: boolean
+  ) => {
+    setSelected((previous) => ({
+      ...previous,
+      [kind]: checked,
+    }));
+
+    if (!checked) {
+      setCapturedFiles((previous) => {
+        const next = { ...previous };
+        delete next[kind];
+        return next;
+      });
+    }
+  };
+
+  const handleModeChange = (nextMode: RecordingMode) => {
+    if (nextMode === mode) return;
+
+    setMode(nextMode);
+    setCapturedFiles({});
+    setError(null);
+  };
+
+  const handleCreateProject = async () => {
+    if (!allRecorded || saving) return;
+
+    const files = selectedOptions
+      .map((option) => capturedFiles[option.kind])
+      .filter((file): file is File => file instanceof File);
+
+    if (files.length === 0) return;
+
+    setSaving(true);
+    setError(null);
+
+    try {
+      await onCreateProject(files);
+      onClose();
+    } catch (creationError) {
+      setError(
+        creationError instanceof Error
+          ? creationError.message
+          : 'Failed to create the recording project.'
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSimultaneousRecorded = (sources: RecordedSource[]) => {
+    setCapturedFiles((previous) => {
+      const next = { ...previous };
+
+      for (const source of sources) {
+        next[source.kind] = source.file;
+      }
+
+      return next;
+    });
+  };
+
+  if (!open) return null;
+
+  const activeKind = recordingKind;
+
+  return (
+    <>
+      {activeKind === null && !simultaneousOpen && (
+        <div
+          className="dashboard-modal-backdrop"
+          role="presentation"
+          onClick={onClose}
+        >
+          <div
+            className="dashboard-modal dashboard-preset-recording-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="preset-recording-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <h3
+              id="preset-recording-title"
+              className="dashboard-confirm-title"
+            >
+              New Recording Project
+            </h3>
+
+            <p className="dashboard-confirm-body">
+              Select what you want to capture. Screen and camera
+              recordings are kept separate from microphone audio.
+            </p>
+
+            <div className="dashboard-preset-recording-options">
+              {OPTIONS.map((option) => (
+                <label
+                  key={option.kind}
+                  className="dashboard-preset-recording-choice"
+                >
+                  <input
+                    type="checkbox"
+                    checked={selected[option.kind]}
+                    disabled={saving}
+                    onChange={(event) =>
+                      handleToggle(option.kind, event.target.checked)
+                    }
+                  />
+
+                  <span className="dashboard-preset-recording-choice-copy">
+                    <strong>{option.label}</strong>
+                    <span>{option.description}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+
+            <div className="dashboard-preset-recording-mode">
+              <strong>Recording method</strong>
+
+              <label>
+                <input
+                  type="radio"
+                  name="preset-recording-mode"
+                  checked={mode === 'separate'}
+                  onChange={() => handleModeChange('separate')}
+                />
+                Record separately
+              </label>
+
+              <label>
+                <input
+                  type="radio"
+                  name="preset-recording-mode"
+                  checked={mode === 'simultaneous'}
+                  onChange={() => handleModeChange('simultaneous')}
+                />
+                Record simultaneously
+              </label>
+            </div>
+
+            {selectedOptions.length > 0 && (
+              <div className="dashboard-preset-recording-list">
+                <h4>Selected sources</h4>
+
+                {selectedOptions.map((option) => {
+                  const file = capturedFiles[option.kind];
+
+                  return (
+                    <div
+                      key={option.kind}
+                      className="dashboard-preset-recording-row"
+                    >
+                      <div>
+                        <strong>{option.label}</strong>
+                        <span>
+                          {file
+                            ? `Recorded: ${file.name}`
+                            : 'Not recorded yet'}
+                        </span>
+                      </div>
+
+                      {mode === 'separate' && (
+                        <button
+                          type="button"
+                          className="btn-secondary btn-sm"
+                          disabled={saving}
+                          onClick={() => setRecordingKind(option.kind)}
+                        >
+                          {file ? 'Record again' : 'Record'}
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {error && (
+              <div className="dashboard-recording-error" role="alert">
+                {error}
+              </div>
+            )}
+
+            <div className="dashboard-confirm-actions">
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                disabled={saving}
+                onClick={onClose}
+              >
+                Cancel
+              </button>
+
+              {mode === 'simultaneous' && selectedOptions.length > 0 &&
+                !allRecorded && (
+                  <button
+                    type="button"
+                    className="btn-secondary btn-sm"
+                    onClick={() => setSimultaneousOpen(true)}
+                  >
+                    Start selected together
+                  </button>
+                )}
+
+              <button
+                type="button"
+                className="btn-primary btn-sm"
+                disabled={!allRecorded || saving}
+                onClick={() => void handleCreateProject()}
+              >
+                {saving ? 'Creating...' : 'Create and open project'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {activeKind !== null && (
+        <RecordingModal
+          open={true}
+          kind={activeKind}
+          includeAudio={activeKind !== 'camera'}
+          onClose={() => setRecordingKind(null)}
+          onRecorded={(file) => {
+            setCapturedFiles((previous) => ({
+              ...previous,
+              [activeKind]: file,
+            }));
+          }}
+        />
+      )}
+
+      {simultaneousOpen && (
+        <MultiRecordingModal
+          open={true}
+          kinds={selectedOptions.map((option) => option.kind)}
+          onClose={() => setSimultaneousOpen(false)}
+          onRecorded={handleSimultaneousRecorded}
+        />
+      )}
+    </>
+  );
+};
+
+
 -- src/dashboard/ProjectFolderMoveModal.tsx
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { ProjectFolder } from './types';
@@ -11586,8 +13738,607 @@ export const ProjectFolderMoveModal: React.FC<ProjectFolderMoveModalProps> = ({
 };
 
 
+-- src/dashboard/RecordingModal.tsx
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+
+export type RecordingKind = 'audio' | 'screen' | 'camera';
+
+type RecordingStatus = 'idle' | 'requesting' | 'recording' | 'stopping';
+
+export interface RecordingModalProps {
+  open: boolean;
+  kind: RecordingKind;
+  includeAudio?: boolean;
+  onClose: () => void;
+  onRecorded: (file: File) => void | Promise<void>;
+}
+
+function getPreferredMimeType(kind: RecordingKind): string | undefined {
+  if (
+    typeof MediaRecorder === 'undefined' ||
+    typeof MediaRecorder.isTypeSupported !== 'function'
+  ) {
+    return undefined;
+  }
+
+  const candidates =
+    kind === 'audio'
+      ? ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4']
+      : [
+          'video/webm;codecs=vp9,opus',
+          'video/webm;codecs=vp8,opus',
+          'video/webm',
+          'video/mp4',
+        ];
+
+  return candidates.find((mimeType) => MediaRecorder.isTypeSupported(mimeType));
+}
+
+function getErrorName(error: unknown): string {
+  if (typeof error === 'object' && error !== null && 'name' in error) {
+    const name = (error as { name?: unknown }).name;
+    return typeof name === 'string' ? name : '';
+  }
+
+  return '';
+}
+
+function getCaptureErrorMessage(error: unknown): string {
+  switch (getErrorName(error)) {
+    case 'NotAllowedError':
+      return 'Permission was denied. Allow access to the requested microphone, camera, or screen and try again.';
+    case 'NotFoundError':
+      return 'No compatible microphone or camera was found for this recording.';
+    case 'NotReadableError':
+      return 'The selected capture device could not be opened. It may be in use by another application.';
+    case 'NotSupportedError':
+      return 'This browser or device does not support the requested recording format.';
+    case 'SecurityError':
+      return 'The browser blocked media capture. Use a secure context such as HTTPS or localhost.';
+    default:
+      return error instanceof Error
+        ? error.message
+        : 'Media capture could not start. Check browser permissions and try again.';
+  }
+}
+
+function makeRecordingFileName(extension: string): string {
+  const now = new Date();
+  const date = [
+    now.getFullYear(),
+    String(now.getMonth() + 1).padStart(2, '0'),
+    String(now.getDate()).padStart(2, '0'),
+  ].join('-');
+
+  const time = [
+    String(now.getHours()).padStart(2, '0'),
+    String(now.getMinutes()).padStart(2, '0'),
+    String(now.getSeconds()).padStart(2, '0'),
+  ].join('');
+
+  return `Recording ${date} ${time}.${extension}`;
+}
+
+function formatElapsedTime(milliseconds: number): string {
+  const totalSeconds = Math.floor(Math.max(0, milliseconds) / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+
+  if (hours > 0) {
+    return [
+      String(hours).padStart(2, '0'),
+      String(minutes).padStart(2, '0'),
+      String(seconds).padStart(2, '0'),
+    ].join(':');
+  }
+
+  return [
+    String(minutes).padStart(2, '0'),
+    String(seconds).padStart(2, '0'),
+  ].join(':');
+}
+
+export const RecordingModal: React.FC<RecordingModalProps> = ({
+  open,
+  kind,
+  includeAudio = true,
+  onClose,
+  onRecorded,
+}) => {
+  const [status, setStatus] = useState<RecordingStatus>('idle');
+  const [elapsedMs, setElapsedMs] = useState(0);
+  const [error, setError] = useState<string | null>(null);
+  const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const cancelledRef = useRef(false);
+  const startedAtRef = useRef<number | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const stopCaptureTracks = useCallback(() => {
+    const stream = streamRef.current;
+
+    if (stream) {
+      stream.getTracks().forEach((track) => track.stop());
+    }
+
+    streamRef.current = null;
+    setPreviewStream(null);
+  }, []);
+
+  useEffect(() => {
+    if (status !== 'recording') return;
+
+    const updateTimer = () => {
+      const startedAt = startedAtRef.current;
+      setElapsedMs(startedAt === null ? 0 : Date.now() - startedAt);
+    };
+
+    updateTimer();
+    const intervalId = window.setInterval(updateTimer, 250);
+
+    return () => window.clearInterval(intervalId);
+  }, [status]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    video.srcObject = previewStream;
+
+    if (previewStream) {
+      void video.play().catch(() => {
+        // The muted inline preview may be delayed by browser autoplay rules.
+      });
+    }
+
+    return () => {
+      if (video.srcObject === previewStream) {
+        video.srcObject = null;
+      }
+    };
+  }, [previewStream, kind, open]);
+
+  // Closing the modal while requesting or recording is also a cleanup path.
+  useEffect(() => {
+    if (open) return;
+
+    cancelledRef.current = true;
+
+    const recorder = recorderRef.current;
+    if (recorder) {
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
+
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // The stream tracks are still stopped below.
+        }
+      }
+    }
+
+    recorderRef.current = null;
+    chunksRef.current = [];
+    startedAtRef.current = null;
+    stopCaptureTracks();
+    setStatus('idle');
+    setElapsedMs(0);
+  }, [open, stopCaptureTracks]);
+
+  // Final safety cleanup in case the tab or component is unmounted mid-capture.
+  useEffect(() => {
+    return () => {
+      const recorder = recorderRef.current;
+
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+
+        if (recorder.state !== 'inactive') {
+          try {
+            recorder.stop();
+          } catch {
+            // Continue to stop all tracks.
+          }
+        }
+      }
+
+      streamRef.current?.getTracks().forEach((track) => track.stop());
+      streamRef.current = null;
+    };
+  }, []);
+
+  const startRecording = useCallback(async () => {
+    setError(null);
+    setElapsedMs(0);
+    cancelledRef.current = false;
+
+    if (typeof MediaRecorder === 'undefined') {
+      setError('This browser does not support MediaRecorder, so recording is unavailable.');
+      return;
+    }
+
+    const mediaDevices = navigator.mediaDevices;
+
+    if (!mediaDevices) {
+      setError(
+        'Media capture is unavailable. Use a supported browser in a secure context such as HTTPS or localhost.'
+      );
+      return;
+    }
+
+    if (kind === 'screen' && typeof mediaDevices.getDisplayMedia !== 'function') {
+      setError('This browser does not support screen capture through getDisplayMedia.');
+      return;
+    }
+
+    if (kind !== 'screen' && typeof mediaDevices.getUserMedia !== 'function') {
+      setError('This browser does not support microphone or camera capture through getUserMedia.');
+      return;
+    }
+
+    setStatus('requesting');
+
+    let capturedStream: MediaStream | null = null;
+
+    try {
+      if (kind === 'screen') {
+        capturedStream = await mediaDevices.getDisplayMedia({
+          video: true,
+          audio: true,
+        });
+      } else if (kind === 'audio') {
+        capturedStream = await mediaDevices.getUserMedia({
+          audio: true,
+        });
+      } else {
+        capturedStream = await mediaDevices.getUserMedia({
+          video: true,
+          audio: includeAudio,
+        });
+      }
+
+      // The user may have cancelled while the browser permission prompt was open.
+      if (cancelledRef.current) {
+        capturedStream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+
+      streamRef.current = capturedStream;
+      setPreviewStream(capturedStream);
+
+      const mimeType = getPreferredMimeType(kind);
+      const recorder = mimeType
+        ? new MediaRecorder(capturedStream, { mimeType })
+        : new MediaRecorder(capturedStream);
+
+      recorderRef.current = recorder;
+      chunksRef.current = [];
+
+      recorder.ondataavailable = (event: BlobEvent) => {
+        if (event.data.size > 0) {
+          chunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onerror = () => {
+        setError('The browser reported a recording error. Stop the recording and try again.');
+      };
+
+      recorder.onstop = async () => {
+        let recordedFile: File | null = null;
+
+        try {
+          const finalMimeType =
+            recorder.mimeType ||
+            mimeType ||
+            (kind === 'audio' ? 'audio/webm' : 'video/webm');
+
+          const blob = new Blob(chunksRef.current, {
+            type: finalMimeType,
+          });
+
+          if (blob.size > 0) {
+            const extension = finalMimeType.toLowerCase().includes('mp4')
+              ? 'mp4'
+              : 'webm';
+
+            recordedFile = new File(
+              [blob],
+              makeRecordingFileName(extension),
+              { type: finalMimeType }
+            );
+          } else {
+            setError('The browser returned an empty recording. Please try recording again.');
+          }
+        } catch (recordingError) {
+          setError(getCaptureErrorMessage(recordingError));
+        } finally {
+          // Always release capture devices and close the modal after Stop.
+          stopCaptureTracks();
+          recorderRef.current = null;
+          chunksRef.current = [];
+          startedAtRef.current = null;
+          setStatus('idle');
+          setElapsedMs(0);
+          onClose();
+        }
+
+        if (recordedFile) {
+          try {
+            await onRecorded(recordedFile);
+          } catch (uploadError) {
+            setError(
+              uploadError instanceof Error
+                ? uploadError.message
+                : 'The recording was created but could not be uploaded.'
+            );
+          }
+        }
+      };
+
+      if (kind === 'screen') {
+        capturedStream.getVideoTracks()[0]?.addEventListener(
+          'ended',
+          () => {
+            const activeRecorder = recorderRef.current;
+
+            if (activeRecorder && activeRecorder.state !== 'inactive') {
+              setStatus('stopping');
+
+              try {
+                activeRecorder.stop();
+              } catch {
+                stopCaptureTracks();
+                recorderRef.current = null;
+                setStatus('idle');
+                onClose();
+              }
+            }
+          },
+          { once: true }
+        );
+      }
+
+      recorder.start(250);
+      startedAtRef.current = Date.now();
+      setStatus('recording');
+    } catch (captureError) {
+      if (capturedStream && streamRef.current !== capturedStream) {
+        capturedStream.getTracks().forEach((track) => track.stop());
+      }
+
+      stopCaptureTracks();
+      recorderRef.current = null;
+      chunksRef.current = [];
+      startedAtRef.current = null;
+      setStatus('idle');
+
+      if (!cancelledRef.current) {
+        setError(getCaptureErrorMessage(captureError));
+      }
+    }
+  }, [kind, includeAudio, onClose, onRecorded, stopCaptureTracks]);
+
+  const stopRecording = useCallback(() => {
+    const recorder = recorderRef.current;
+
+    if (!recorder) {
+      stopCaptureTracks();
+      setStatus('idle');
+      onClose();
+      return;
+    }
+
+    if (recorder.state === 'inactive') return;
+
+    setStatus('stopping');
+
+    try {
+      recorder.stop();
+    } catch (stopError) {
+      setError(getCaptureErrorMessage(stopError));
+
+      try {
+        stopCaptureTracks();
+      } finally {
+        recorderRef.current = null;
+        chunksRef.current = [];
+        startedAtRef.current = null;
+        setStatus('idle');
+        onClose();
+      }
+    }
+  }, [onClose, stopCaptureTracks]);
+
+  const cancelRecording = useCallback(() => {
+    cancelledRef.current = true;
+
+    const recorder = recorderRef.current;
+
+    if (recorder) {
+      // Detach onstop so Cancel never produces an upload.
+      recorder.ondataavailable = null;
+      recorder.onerror = null;
+      recorder.onstop = null;
+
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // The tracks are stopped in the finally block.
+        }
+      }
+    }
+
+    recorderRef.current = null;
+    chunksRef.current = [];
+
+    try {
+      stopCaptureTracks();
+    } finally {
+      startedAtRef.current = null;
+      setStatus('idle');
+      setElapsedMs(0);
+      onClose();
+    }
+  }, [onClose, stopCaptureTracks]);
+
+  if (!open) return null;
+
+  const title =
+    kind === 'audio'
+      ? 'Record audio'
+      : kind === 'screen'
+        ? 'Record screen'
+        : 'Record camera';
+
+  const statusLabel =
+    status === 'requesting'
+      ? 'Requesting permission'
+      : status === 'recording'
+        ? 'Recording'
+        : status === 'stopping'
+          ? 'Saving recording'
+          : 'Ready';
+
+  return (
+    <div
+      className="dashboard-modal-backdrop"
+      role="presentation"
+      onClick={cancelRecording}
+    >
+      <div
+        className="dashboard-modal dashboard-recording-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="dashboard-recording-title"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="dashboard-recording-header">
+          <div>
+            <h3
+              id="dashboard-recording-title"
+              className="dashboard-confirm-title"
+            >
+              {title}
+            </h3>
+            <p className="dashboard-confirm-body">
+              Capture media and add the resulting file to Bulk Uploads.
+            </p>
+          </div>
+
+          <div
+            className={`dashboard-recording-status ${
+              status === 'recording' ? 'is-recording' : ''
+            }`}
+            aria-live="polite"
+          >
+            <span
+              className={`dashboard-recording-dot ${
+                status === 'recording' ? 'is-recording' : ''
+              }`}
+              aria-hidden="true"
+            />
+            {statusLabel}
+          </div>
+        </div>
+
+        <div className="dashboard-recording-timer dashboard-mono">
+          {formatElapsedTime(elapsedMs)}
+        </div>
+
+        {kind !== 'audio' && (
+          <video
+            ref={videoRef}
+            className="dashboard-recording-preview"
+            muted
+            playsInline
+            autoPlay
+          />
+        )}
+
+        <div
+          className={`dashboard-recording-meter ${
+            status === 'recording' ? 'is-recording' : ''
+          }`}
+          aria-label="Recording activity indicator"
+        >
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+          <span />
+        </div>
+
+        {error && (
+          <div className="dashboard-recording-error" role="alert">
+            {error}
+          </div>
+        )}
+
+        <p className="dashboard-recording-note">
+          {kind === 'screen'
+            ? 'Choose a screen, window, or browser tab in the browser capture prompt. System audio availability depends on browser and operating system support.'
+            : kind === 'camera'
+              ? 'The browser will request camera and microphone permission.'
+              : 'The browser will request microphone permission.'}
+          {' '}Media capture generally requires HTTPS or localhost.
+        </p>
+
+        <div className="dashboard-recording-actions">
+          <button
+            type="button"
+            className="btn-ghost btn-sm"
+            onClick={cancelRecording}
+            disabled={status === 'stopping'}
+          >
+            Cancel
+          </button>
+
+          {status === 'idle' ? (
+            <button
+              type="button"
+              className="btn-primary btn-sm"
+              onClick={() => void startRecording()}
+            >
+              Start recording
+            </button>
+          ) : status === 'recording' ? (
+            <button
+              type="button"
+              className="btn-danger btn-sm"
+              onClick={stopRecording}
+            >
+              Stop
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-secondary btn-sm"
+              disabled
+            >
+              {status === 'requesting' ? 'Requesting…' : 'Saving…'}
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+
 -- src/dashboard/tabs/ExportsTab.tsx
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { ExportItem, ProjectFolder } from '../types';
 import {
   EXPORTS_STORAGE_KEY,
@@ -11779,12 +14530,16 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
     error: string | null;
   } | null>(null);
   const [previewItem, setPreviewItem] = useState<ExportItem | null>(null);
+  const closePreview = useCallback(() => {
+    setPreviewItem(null);
+  }, []);
 
   const [draggedIds, setDraggedIds] = useState<string[]>([]);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
 
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [historyTick, setHistoryTick] = useState(0);
 
   useEffect(() => {
     const closeMenus = () => {
@@ -11809,29 +14564,34 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
       projectName: entry.projectName,
       createdAt: entry.exportedAt,
       status: 'completed',
+      sizeBytes: entry.sizeBytes,
+      durationSec: entry.durationSec,
+      coverUrl: entry.coverUrl,
+      resolution: entry.resolution,
+      fps: entry.fps,
     }));
 
     const base = exportsProp
       ? exportsProp
       : (() => {
-          const stored = loadStoredExports();
-          const merged = [...historyItems, ...stored];
-          if (merged.length > 0) {
-            const seen = new Set<string>();
-            return merged.filter((item) => {
-              if (seen.has(item.id)) return false;
-              seen.add(item.id);
-              return true;
-            });
-          }
-          return MOCK_EXPORTS;
-        })();
+        const stored = loadStoredExports();
+        const merged = [...historyItems, ...stored];
+        if (merged.length > 0) {
+          const seen = new Set<string>();
+          return merged.filter((item) => {
+            if (seen.has(item.id)) return false;
+            seen.add(item.id);
+            return true;
+          });
+        }
+        return MOCK_EXPORTS;
+      })();
 
     return base.map((exp) => {
       const overridden = nameOverrides[exp.id];
       return overridden ? { ...exp, fileName: overridden } : exp;
     });
-  }, [exportsProp, nameOverrides]);
+  }, [exportsProp, nameOverrides, historyTick]);
 
   useEffect(() => {
     pruneDeletedExports(new Set(allExports.map((e) => e.id)));
@@ -12033,6 +14793,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
         setNotice(null);
         try {
           removeExportHistoryEntries(targets.map((t) => t.id));
+          setHistoryTick((n) => n + 1);
+
           if (onRemoveExports) {
             await onRemoveExports(targets);
           } else {
@@ -12078,6 +14840,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
     try {
       if (onRemoveExports) {
         await onRemoveExports(targets);
+        setHistoryTick((n) => n + 1);
         setNotice(`Removed ${targets.length} ${targets.length === 1 ? 'export' : 'exports'}.`);
       } else {
         setHiddenIds((prev) => {
@@ -12123,6 +14886,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
     }
 
     renameExportHistoryEntry(item.id, trimmed);
+    setHistoryTick((n) => n + 1);
+
     if (onRenameExport) {
       setBusy(true);
       try {
@@ -12178,7 +14943,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
             <h3>Exports</h3>
             <span className="dashboard-home-section-rule" aria-hidden="true" />
             <span className="dashboard-exports-subtitle">
-              Export rendering pipeline is a later phase; completed records appear here when available.
+              Completed exports are saved locally and available for preview and download.
             </span>
           </div>
           <span className="dashboard-templates-count">
@@ -12289,9 +15054,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
         <nav className="dashboard-projects-breadcrumb" aria-label="Exports folder path">
           <button
             type="button"
-            className={`dashboard-projects-crumb ${currentFolderId === null ? 'is-current' : ''} ${
-              dropTargetKey === 'root' ? 'is-drop-target' : ''
-            }`}
+            className={`dashboard-projects-crumb ${currentFolderId === null ? 'is-current' : ''} ${dropTargetKey === 'root' ? 'is-drop-target' : ''
+              }`}
             onClick={() => enterFolder(null)}
             onDragOver={(e) => {
               e.preventDefault();
@@ -12310,9 +15074,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                 <span className="dashboard-projects-crumb-sep" aria-hidden="true">/</span>
                 <button
                   type="button"
-                  className={`dashboard-projects-crumb ${isLast ? 'is-current' : ''} ${
-                    dropTargetKey === key ? 'is-drop-target' : ''
-                  }`}
+                  className={`dashboard-projects-crumb ${isLast ? 'is-current' : ''} ${dropTargetKey === key ? 'is-drop-target' : ''
+                    }`}
                   onClick={() => enterFolder(folder.id)}
                   onDragOver={(e) => {
                     e.preventDefault();
@@ -12368,9 +15131,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
               return (
                 <div
                   key={folder.id}
-                  className={`dashboard-projects-folder-card ${
-                    dropTargetKey === dropKey ? 'is-drop-target' : ''
-                  }`}
+                  className={`dashboard-projects-folder-card ${dropTargetKey === dropKey ? 'is-drop-target' : ''
+                    }`}
                   onDragOver={(e) => {
                     e.preventDefault();
                     setDropTargetKey(dropKey);
@@ -12447,9 +15209,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                     setMenuOpenId(exp.id);
                     setMenuFlipUp(shouldFlipUp);
                   }}
-                  className={`dashboard-card dashboard-projects-card dashboard-uploads-card ${
-                    checked ? 'is-selected' : ''
-                  } ${isDragging ? 'is-dragging' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
+                  className={`dashboard-card dashboard-projects-card dashboard-uploads-card ${checked ? 'is-selected' : ''
+                    } ${isDragging ? 'is-dragging' : ''} ${menuOpen ? 'is-menu-open' : ''}`}
                 >
                   <div
                     role="button"
@@ -12563,7 +15324,12 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
 
                     <div className="dashboard-exports-card-meta-row">
                       <span className="dashboard-card-meta">
-                        {new Date(exp.createdAt).toLocaleDateString()} · {formatBytes(exp.sizeBytes)}
+                        {new Date(exp.createdAt).toLocaleDateString()}
+                        {' · '}
+                        {formatDuration(exp.durationSec)}
+                        {' · '}
+                        {formatBytes(exp.sizeBytes)}
+                        {exp.resolution ? ` · ${exp.resolution}` : ''}
                       </span>
                       <span className={`dashboard-status-badge ${exp.status}`}>
                         {exp.status}
@@ -12589,9 +15355,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                   draggable
                   onDragStart={(e) => handleDragStartExport(e, exp.id)}
                   onDragEnd={handleDragEndExport}
-                  className={`dashboard-projects-row dashboard-uploads-row ${
-                    checked ? 'is-selected' : ''
-                  } ${isDragging ? 'is-dragging' : ''}`}
+                  className={`dashboard-projects-row dashboard-uploads-row ${checked ? 'is-selected' : ''
+                    } ${isDragging ? 'is-dragging' : ''}`}
                 >
                   <div className="dashboard-uploads-row-check-wrap">
                     <input
@@ -12627,7 +15392,15 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
                       </span>
                     </div>
                     <div className="dashboard-card-meta">
-                      Project: {exp.projectName} · Created: {new Date(exp.createdAt).toLocaleDateString()} · Size: {formatBytes(exp.sizeBytes)}
+                      Project: {exp.projectName}
+                      {' · Created: '}
+                      {new Date(exp.createdAt).toLocaleDateString()}
+                      {' · Duration: '}
+                      {formatDuration(exp.durationSec)}
+                      {' · Size: '}
+                      {formatBytes(exp.sizeBytes)}
+                      {exp.resolution ? ` · ${exp.resolution}` : ''}
+                      {exp.fps ? ` · ${exp.fps} FPS` : ''}
                     </div>
                   </div>
                   <div className="dashboard-card-actions">
@@ -12848,7 +15621,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
 
       <ExportPreviewModal
         item={previewItem}
-        onClose={() => setPreviewItem(null)}
+        onClose={closePreview}
         onDownload={onDownloadExport}
       />
 
@@ -12867,8 +15640,8 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
 -- src/dashboard/tabs/HomeTab.tsx
 import React, { useMemo, useState } from 'react';
 import type { VideoProject } from '../../types/project';
-import type { ProjectPresetKind, QuickActionItem } from '../types';
-import { QUICK_ACTIONS, QUICK_TEMPLATES } from '../mockDashboardData';
+import type { ProjectPresetKind, QuickActionItem, TemplateItem } from '../types';
+import { BUILTIN_TEMPLATES, QUICK_ACTIONS } from '../mockDashboardData';
 import { ConfirmDeleteModal } from '../ConfirmDeleteModal';
 import { useProjectThumbnail } from '../useProjectThumbnail';
 
@@ -12879,6 +15652,7 @@ export interface HomeTabProps {
   onOpenProject: (project: VideoProject) => void;
   onDeleteProject: (id: string) => void;
   onCreatePreset: (preset: ProjectPresetKind) => void;
+  onUseTemplate?: (template: TemplateItem) => void;
   onNavigateToProjects: () => void;
   onNavigateToTemplates?: () => void;
 }
@@ -12944,7 +15718,7 @@ const RecentProjectCard: React.FC<RecentProjectCardProps> = ({
   return (
     <div className="dashboard-card dashboard-home-project-card">
       <div
-        className={`dashboard-card-thumb dashboard-home-card-thumb ${
+        className={`dashboard-card-thumb dashboard-projects-card-thumb dashboard-home-card-thumb ${
           thumbnail.mode === 'black' ? 'is-black' : ''
         }`}
       >
@@ -12999,6 +15773,7 @@ export const HomeTab: React.FC<HomeTabProps> = ({
   onOpenProject,
   onDeleteProject,
   onCreatePreset,
+  onUseTemplate,
   onNavigateToProjects,
   onNavigateToTemplates,
 }) => {
@@ -13105,26 +15880,38 @@ export const HomeTab: React.FC<HomeTabProps> = ({
           </button>
         </div>
         <div className="dashboard-template-strip dashboard-home-template-strip">
-          {QUICK_TEMPLATES.map((tpl) => (
-            <div
+          {BUILTIN_TEMPLATES.slice(0, 4).map((tpl) => (
+            <button
               key={tpl.id}
+              type="button"
               className="dashboard-template-chip-card dashboard-home-template-card"
+              onClick={() => onUseTemplate?.(tpl)}
+              aria-label={`Use ${tpl.title} template`}
             >
-              <div
-                className="dashboard-template-chip-preview dashboard-home-template-preview"
-                style={{ background: `linear-gradient(135deg, ${tpl.accent}, #111827)` }}
-              >
-                {tpl.title}
+              <div className="dashboard-template-chip-preview dashboard-home-template-preview">
+                {tpl.previewUrl ? (
+                  <img
+                    src={tpl.previewUrl}
+                    alt={`${tpl.title} preview`}
+                    className="dashboard-home-template-img"
+                    loading="lazy"
+                  />
+                ) : (
+                  <span className="dashboard-home-template-placeholder">
+                    {tpl.title}
+                  </span>
+                )}
               </div>
+
               <div className="dashboard-template-chip-meta dashboard-home-template-meta">
                 <span className="dashboard-template-chip-title dashboard-home-template-title">
                   {tpl.title}
                 </span>
                 <span className="dashboard-template-chip-cat dashboard-home-template-cat">
-                  {tpl.category} {tpl.durationLabel ? `· ${tpl.durationLabel}` : ''}
+                  {tpl.category} · {tpl.durationLabel}
                 </span>
               </div>
-            </div>
+            </button>
           ))}
         </div>
       </section>
@@ -14919,88 +17706,213 @@ export const TemplatesTab: React.FC<TemplatesTabProps> = ({
 
 
 -- src/dashboard/tabs/TutorialsTab.tsx
-import React, { useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+
 import type { TutorialChapter, TutorialGuide } from '../types';
+import type { TutorialManifestEntry } from '../tutorialsCatalog';
+
 import { TUTORIAL_GUIDES } from '../mockDashboardData';
+
+import {
+  clearBuiltInTutorialManifestCache,
+  fetchBuiltInTutorialManifest,
+} from '../tutorialsCatalog';
 
 export interface TutorialsTabProps {
   guides?: TutorialGuide[];
 }
 
+type CatalogStatus = 'loading' | 'loaded' | 'fallback';
+
 function parseTimestampSec(raw: string): number | null {
   const match = raw.trim().match(/(?:(\d+):)?(\d{1,2}):(\d{2})/);
+
   if (!match) return null;
+
   const hours = match[1] ? Number(match[1]) : 0;
   const mins = Number(match[2]);
   const secs = Number(match[3]);
-  if (!Number.isFinite(hours) || !Number.isFinite(mins) || !Number.isFinite(secs)) return null;
+
+  if (
+    !Number.isFinite(hours) ||
+    !Number.isFinite(mins) ||
+    !Number.isFinite(secs)
+  ) {
+    return null;
+  }
+
   return hours * 3600 + mins * 60 + secs;
 }
 
 function formatClock(sec: number): string {
   if (!Number.isFinite(sec) || sec < 0) return '00:00';
+
   const total = Math.floor(sec);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const s = total % 60;
-  return h > 0
-    ? `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`
-    : `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const seconds = total % 60;
+
+  return hours > 0
+    ? `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
+    : `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`;
 }
 
-function normalizeChapters(chapters?: TutorialGuide['chapters']): TutorialChapter[] {
+function normalizeChapters(
+  chapters?: TutorialGuide['chapters']
+): TutorialChapter[] {
   if (!chapters || chapters.length === 0) return [];
-  return chapters.map((ch, idx) => {
-    if (typeof ch !== 'string') {
+
+  return chapters.map((chapter, index) => {
+    if (typeof chapter !== 'string') {
       return {
-        label: ch.label || `Chapter ${idx + 1}`,
-        startSec: Math.max(0, Number.isFinite(ch.startSec) ? ch.startSec : 0),
+        label: chapter.label || `Chapter ${index + 1}`,
+        startSec: Math.max(
+          0,
+          Number.isFinite(chapter.startSec)
+            ? chapter.startSec
+            : 0
+        ),
       };
     }
-    const parsed = parseTimestampSec(ch);
+
     return {
-      label: ch,
-      startSec: parsed ?? 0,
+      label: chapter,
+      startSec: parseTimestampSec(chapter) ?? 0,
     };
   });
 }
 
-const TutorialGuideRow: React.FC<{ guide: TutorialGuide }> = ({ guide }) => {
-  const videoRef = useRef<HTMLVideoElement | null>(null);
-  const [mediaError, setMediaError] = useState(false);
-  const [detectedDurationSec, setDetectedDurationSec] = useState<number | null>(null);
-  const [activeChapterIdx, setActiveChapterIdx] = useState<number | null>(null);
+function mapManifestToGuides(
+  entries: TutorialManifestEntry[]
+): TutorialGuide[] {
+  return entries.map((entry) => ({
+    id: entry.id,
+    title: entry.title,
+    description: entry.description,
+    category: entry.category,
+    durationSec: entry.durationSec,
+    durationLabel:
+      entry.durationSec > 0
+        ? formatClock(entry.durationSec)
+        : 'Duration pending',
+    videoUrl: entry.videoUrl,
+    thumbnailUrl: entry.thumbnailUrl,
+    addedAt: entry.addedAt,
+    chapters: entry.chapters?.map((chapter) => ({
+      label: chapter.title,
+      startSec: chapter.timestampSec,
+    })),
+  }));
+}
 
-  const chapters = useMemo(() => normalizeChapters(guide.chapters), [guide.chapters]);
+const TutorialGuideRow: React.FC<{
+  guide: TutorialGuide;
+}> = ({ guide }) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  const [mediaError, setMediaError] = useState(false);
+  const [showControls, setShowControls] = useState(false);
+  const [detectedDurationSec, setDetectedDurationSec] =
+    useState<number | null>(null);
+
+  const [activeChapterIdx, setActiveChapterIdx] =
+    useState<number | null>(null);
+
+  const chapters = useMemo(
+    () => normalizeChapters(guide.chapters),
+    [guide.chapters]
+  );
+
+  useEffect(() => {
+    setMediaError(false);
+    setShowControls(false);
+    setDetectedDurationSec(null);
+    setActiveChapterIdx(null);
+  }, [guide.videoUrl]);
+
   const effectiveDurationLabel =
-    detectedDurationSec && detectedDurationSec > 0
+    detectedDurationSec !== null && detectedDurationSec > 0
       ? formatClock(detectedDurationSec)
       : guide.durationSec && guide.durationSec > 0
         ? formatClock(guide.durationSec)
         : guide.durationLabel;
 
-  const seekToChapter = (chapter: TutorialChapter, idx: number) => {
-    setActiveChapterIdx(idx);
-    const el = videoRef.current;
-    if (!el || mediaError) return;
-    const maxSec =
-      Number.isFinite(el.duration) && el.duration > 0
-        ? Math.max(0, el.duration - 0.1)
-        : chapter.startSec;
-    const targetSec = Math.min(Math.max(0, chapter.startSec), maxSec);
-    try {
-      el.currentTime = targetSec;
-      void el.play().catch(() => {
-        // Autoplay may be blocked until user interaction
-      });
-    } catch {
-      // Ignore seek errors before metadata loads
+  const seekToChapter = (
+    chapter: TutorialChapter,
+    index: number
+  ) => {
+    setActiveChapterIdx(index);
+    setShowControls(true);
+
+    const video = videoRef.current;
+
+    if (!video || mediaError) return;
+
+    const seekAndPlay = () => {
+      const maxSec =
+        Number.isFinite(video.duration) && video.duration > 0
+          ? Math.max(0, video.duration - 0.1)
+          : chapter.startSec;
+
+      const targetSec = Math.min(
+        Math.max(0, chapter.startSec),
+        maxSec
+      );
+
+      if (Math.abs(video.currentTime - targetSec) < 0.02) {
+        void video.play().catch(() => { });
+        return;
+      }
+
+      video.addEventListener(
+        'seeked',
+        () => {
+          void video.play().catch(() => { });
+        },
+        { once: true }
+      );
+
+      video.currentTime = targetSec;
+    };
+
+    if (video.readyState >= 1) {
+      seekAndPlay();
+    } else {
+      video.addEventListener(
+        'loadedmetadata',
+        seekAndPlay,
+        { once: true }
+      );
     }
   };
 
+  const handleStartPlayback = () => {
+    const video = videoRef.current;
+
+    if (!video || mediaError) return;
+
+    setShowControls(true);
+
+    void video.play().catch(() => {
+      // Native controls remain available if automatic playback is blocked.
+    });
+  };
+
   return (
-    <article className="dashboard-tutorial-row" role="listitem">
-      <div className="dashboard-tutorial-node-col" aria-hidden="true">
+    <article
+      className="dashboard-tutorial-row"
+      role="listitem"
+    >
+      <div
+        className="dashboard-tutorial-node-col"
+        aria-hidden="true"
+      >
         <span className="dashboard-tutorial-connector" />
         <span className="dashboard-tutorial-node" />
       </div>
@@ -15008,38 +17920,71 @@ const TutorialGuideRow: React.FC<{ guide: TutorialGuide }> = ({ guide }) => {
       <div className="dashboard-tutorial-preview-wrap">
         <div className="dashboard-tutorial-preview">
           {guide.videoUrl && !mediaError ? (
-            <video
-              ref={videoRef}
-              controls
-              preload="metadata"
-              poster={guide.thumbnailUrl}
-              src={guide.videoUrl}
-              onLoadedMetadata={(e) => {
-                const dur = e.currentTarget.duration;
-                if (Number.isFinite(dur) && dur > 0) {
-                  setDetectedDurationSec(dur);
-                }
-              }}
-              onError={() => setMediaError(true)}
-            />
+            <div className="dashboard-tutorial-player">
+              <video
+                key={guide.videoUrl}
+                ref={videoRef}
+                controls={showControls}
+                playsInline
+                preload="metadata"
+                poster={guide.thumbnailUrl}
+                src={guide.videoUrl}
+                onLoadedMetadata={(event) => {
+                  const duration = event.currentTarget.duration;
+
+                  if (
+                    Number.isFinite(duration) &&
+                    duration > 0
+                  ) {
+                    setDetectedDurationSec(duration);
+                  }
+                }}
+                onError={() => setMediaError(true)}
+              />
+
+              {!showControls && (
+                <div className="dashboard-tutorial-player-overlay">
+                  <button
+                    type="button"
+                    className="dashboard-tutorial-play-btn"
+                    onClick={handleStartPlayback}
+                    aria-label={`Play ${guide.title}`}
+                  >
+                    <svg
+                      width="26"
+                      height="26"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <polygon points="6 4 20 12 6 20 6 4" />
+                    </svg>
+                  </button>
+
+                  <span className="dashboard-tutorial-duration">
+                    {effectiveDurationLabel}
+                  </span>
+                </div>
+              )}
+            </div>
           ) : (
             <div className="dashboard-tutorial-placeholder">
-              <span className="dashboard-tutorial-play-btn" aria-hidden="true">
-                <svg
-                  width="26"
-                  height="26"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2.1"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <polygon points="6 4 20 12 6 20 6 4" />
-                </svg>
-              </span>
+              {guide.thumbnailUrl && (
+                <img
+                  src={guide.thumbnailUrl}
+                  alt=""
+                  className="dashboard-tutorial-fallback-image"
+                />
+              )}
+
               <span className="dashboard-tutorial-duration">
-                {mediaError ? 'Video unavailable' : effectiveDurationLabel}
+                {mediaError
+                  ? 'Video unavailable'
+                  : effectiveDurationLabel}
               </span>
             </div>
           )}
@@ -15047,26 +17992,39 @@ const TutorialGuideRow: React.FC<{ guide: TutorialGuide }> = ({ guide }) => {
       </div>
 
       <div className="dashboard-tutorial-content">
-        <h4 className="dashboard-tutorial-title">{guide.title}</h4>
-        <p className="dashboard-tutorial-desc">{guide.description}</p>
+        <h4 className="dashboard-tutorial-title">
+          {guide.title}
+        </h4>
+
+        <p className="dashboard-tutorial-desc">
+          {guide.description}
+        </p>
 
         {chapters.length > 0 && (
-          <div className="dashboard-tutorial-chapters" role="group" aria-label={`Chapters for ${guide.title}`}>
-            {chapters.map((ch, idx) => (
+          <div
+            className="dashboard-tutorial-chapters"
+            role="group"
+            aria-label={`Chapters for ${guide.title}`}
+          >
+            {chapters.map((chapter, index) => (
               <button
-                key={`${guide.id}-ch-${idx}`}
+                key={`${guide.id}-ch-${index}`}
                 type="button"
-                className={`dashboard-tutorial-chapter-btn ${activeChapterIdx === idx ? 'is-active' : ''}`}
-                onClick={() => seekToChapter(ch, idx)}
+                className={`dashboard-tutorial-chapter-btn ${activeChapterIdx === index ? 'is-active' : ''
+                  }`}
+                onClick={() => seekToChapter(chapter, index)}
               >
-                {ch.label}
+                {chapter.label}
               </button>
             ))}
           </div>
         )}
 
         <div className="dashboard-tutorial-meta">
-          Duration: {effectiveDurationLabel} &bull; Added &bull; {guide.addedAt ?? '11/06/2026'}
+          {guide.category ? `${guide.category} · ` : ''}
+          Duration: {effectiveDurationLabel}
+          {' · Added · '}
+          {guide.addedAt ?? 'Date unavailable'}
         </div>
       </div>
     </article>
@@ -15074,29 +18032,173 @@ const TutorialGuideRow: React.FC<{ guide: TutorialGuide }> = ({ guide }) => {
 };
 
 export const TutorialsTab: React.FC<TutorialsTabProps> = ({
-  guides = TUTORIAL_GUIDES,
+  guides,
 }) => {
+  const [manifestGuides, setManifestGuides] =
+    useState<TutorialGuide[] | null>(null);
+
+  const [catalogStatus, setCatalogStatus] =
+    useState<CatalogStatus>('loading');
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const isMountedRef = useRef(false);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const loadTutorials = useCallback(async (forceRefresh: boolean) => {
+    setCatalogStatus('loading');
+
+    if (forceRefresh) {
+      clearBuiltInTutorialManifestCache();
+    }
+
+    const manifest = await fetchBuiltInTutorialManifest({
+      forceRefresh,
+    });
+
+    if (!isMountedRef.current) return;
+
+    if (manifest && manifest.tutorials.length > 0) {
+      setManifestGuides(
+        mapManifestToGuides(manifest.tutorials)
+      );
+
+      setCatalogStatus('loaded');
+    } else {
+      setManifestGuides(TUTORIAL_GUIDES);
+      setCatalogStatus('fallback');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (guides !== undefined) {
+      setCatalogStatus('loaded');
+      return;
+    }
+
+    void loadTutorials(false);
+  }, [guides, loadTutorials]);
+
+  const handleRefresh = async () => {
+    if (isRefreshing || guides !== undefined) return;
+
+    setIsRefreshing(true);
+
+    try {
+      await loadTutorials(true);
+    } finally {
+      if (isMountedRef.current) {
+        setIsRefreshing(false);
+      }
+    }
+  };
+
+  const displayedGuides =
+    guides ?? manifestGuides ?? [];
+
+  const isLoading =
+    guides === undefined &&
+    catalogStatus === 'loading' &&
+    manifestGuides === null;
+
+  const showingFallback =
+    guides === undefined &&
+    catalogStatus === 'fallback';
+
   return (
     <div className="dashboard-tab dashboard-tutorials-tab">
       <section className="dashboard-home-section dashboard-tutorials-section">
         <div className="dashboard-section-header dashboard-home-section-header dashboard-tutorials-header">
           <div className="dashboard-home-section-title-wrap">
             <h3>Creator Tutorials</h3>
-            <span className="dashboard-home-section-rule" aria-hidden="true" />
+            <span
+              className="dashboard-home-section-rule"
+              aria-hidden="true"
+            />
           </div>
-          <span className="dashboard-tutorials-count">
-            {guides.length} {guides.length === 1 ? 'guide' : 'guides'}
-          </span>
+
+          <div className="dashboard-tutorials-header-actions">
+            <span className="dashboard-tutorials-count">
+              {isLoading
+                ? 'Loading tutorials...'
+                : `${displayedGuides.length} ${displayedGuides.length === 1
+                  ? 'guide'
+                  : 'guides'
+                }`}
+            </span>
+
+            {guides === undefined && (
+              <button
+                type="button"
+                className="btn-secondary btn-sm dashboard-tutorials-refresh-btn"
+                disabled={isRefreshing || isLoading}
+                onClick={() => void handleRefresh()}
+                title="Refresh local tutorial manifest"
+                aria-label="Refresh tutorials"
+              >
+                <svg
+                  width="15"
+                  height="15"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  className={isRefreshing ? 'is-spinning' : ''}
+                  aria-hidden="true"
+                >
+                  <path d="M20 7v5h-5" />
+                  <path d="M4 17v-5h5" />
+                  <path d="M5.64 9A7 7 0 0 1 18.36 6L20 12" />
+                  <path d="M18.36 15A7 7 0 0 1 5.64 18L4 12" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
 
-        {guides.length === 0 ? (
+        {showingFallback && (
+          <div
+            className="dashboard-tutorials-notice"
+            role="status"
+          >
+            The local tutorial manifest could not be loaded.
+            Showing the built-in fallback guides instead.
+          </div>
+        )}
+
+        {isLoading ? (
+          <div
+            className="dashboard-tutorials-loading"
+            role="status"
+            aria-live="polite"
+          >
+            <span className="dashboard-tutorials-spinner" />
+            Loading local tutorials...
+          </div>
+        ) : displayedGuides.length === 0 ? (
           <div className="dashboard-empty">
             No tutorial guides available yet.
           </div>
         ) : (
-          <div className="dashboard-tutorials-timeline" role="list" aria-label="Creator tutorials timeline">
-            {guides.map((guide) => (
-              <TutorialGuideRow key={guide.id} guide={guide} />
+          <div
+            className="dashboard-tutorials-timeline"
+            role="list"
+            aria-label="Creator tutorials timeline"
+          >
+            {displayedGuides.map((guide) => (
+              <TutorialGuideRow
+                key={guide.id}
+                guide={guide}
+              />
             ))}
           </div>
         )}
@@ -15116,6 +18218,7 @@ import { MediaPreviewModal } from '../MediaPreviewModal';
 import { ProjectFolderMoveModal } from '../ProjectFolderMoveModal';
 import { useUploadPreview } from '../useUploadMediaUrls';
 import { useUploadFolders } from '../useUploadFolders';
+import { RecordingModal } from '../RecordingModal';
 
 const PAGE_SIZE = 40;
 
@@ -15295,7 +18398,9 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
     }
   });
   const [previewItem, setPreviewItem] = useState<UploadItem | null>(null);
-  const [recordInfoOpen, setRecordInfoOpen] = useState<'audio' | 'screen' | null>(null);
+  const [recordingKind, setRecordingKind] = useState<
+    'audio' | 'screen' | 'camera' | null
+  >(null);
 
   const [draggedIds, setDraggedIds] = useState<string[]>([]);
   const [dropTargetKey, setDropTargetKey] = useState<string | null>(null);
@@ -15323,21 +18428,37 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
 
   const allUploads = useMemo<UploadItem[]>(() => {
     const list: UploadItem[] = [];
+
+    let bulkProjectId: string | null = null;
+
+    try {
+      bulkProjectId = localStorage.getItem('vertex.bulkUploadProjectId');
+    } catch {
+      // Ignore unavailable localStorage.
+    }
+
     for (const project of projects) {
+      const isBulkUpload = project.id === bulkProjectId;
+
       for (const asset of project.assets) {
         const id = `${project.id}:${asset.id}`;
         const overriddenName = nameOverrides[id];
+
         list.push({
           id,
-          asset: overriddenName ? { ...asset, name: overriddenName } : asset,
+          asset: overriddenName
+            ? { ...asset, name: overriddenName }
+            : asset,
           projectId: project.id,
           projectName: project.name,
           durationSec: asset.durationSec,
+          isBulkUpload,
         });
       }
     }
+
     return list;
-  }, [projects]);
+  }, [projects, nameOverrides]);
 
   useEffect(() => {
     const activeIds = new Set(allUploads.map((u) => u.id));
@@ -15659,6 +18780,33 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
     }
   };
 
+  const handleRecordedFile = async (file: File) => {
+    setNotice(null);
+
+    if (file.size <= 0) {
+      setNotice('The browser returned an empty recording. Please record again.');
+      return;
+    }
+
+    if (!onUploadMediaFiles) {
+      setNotice('The recording was created, but media upload is not available in this session.');
+      return;
+    }
+
+    setBusy(true);
+
+    try {
+      await onUploadMediaFiles([file]);
+      setNotice(`Imported recording "${file.name}" into Bulk Uploads.`);
+    } catch (err) {
+      setNotice(
+        err instanceof Error ? err.message : 'Failed to upload the recording.'
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleDragStartUpload = (e: React.DragEvent, uploadId: string) => {
     const idsToMove = selectedIds.has(uploadId) ? Array.from(selectedIds) : [uploadId];
     setDraggedIds(idsToMove);
@@ -15851,10 +18999,10 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                   <button
                     type="button"
                     role="menuitem"
-                    className="dashboard-uploads-dropdown-item is-muted"
+                    className="dashboard-uploads-dropdown-item"
                     onClick={() => {
                       setAddMenuOpen(false);
-                      setRecordInfoOpen('audio');
+                      setRecordingKind('audio');
                     }}
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -15862,22 +19010,39 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
                       <path d="M5 11a7 7 0 0 0 14 0" />
                       <line x1="12" y1="18" x2="12" y2="21" />
                     </svg>
-                    <span>Audio record (Coming later)</span>
+                    <span>Record audio</span>
                   </button>
+
                   <button
                     type="button"
                     role="menuitem"
-                    className="dashboard-uploads-dropdown-item is-muted"
+                    className="dashboard-uploads-dropdown-item"
                     onClick={() => {
                       setAddMenuOpen(false);
-                      setRecordInfoOpen('screen');
+                      setRecordingKind('screen');
                     }}
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <circle cx="12" cy="12" r="8" />
-                      <circle cx="12" cy="12" r="3" fill="currentColor" stroke="none" />
+                      <rect x="3" y="4" width="18" height="13" rx="2" />
+                      <path d="M8 21h8M12 17v4" />
                     </svg>
-                    <span>Screen record (Coming later)</span>
+                    <span>Record screen</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="dashboard-uploads-dropdown-item"
+                    onClick={() => {
+                      setAddMenuOpen(false);
+                      setRecordingKind('camera');
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <rect x="3" y="6" width="13" height="12" rx="2" />
+                      <path d="m16 10 5-3v10l-5-3z" />
+                    </svg>
+                    <span>Record camera</span>
                   </button>
                 </div>
               )}
@@ -16038,7 +19203,7 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
               const isDragging = draggedIds.includes(item.id);
               const menuOpen = menuOpenId === item.id;
               const sourceLabel = item.isBulkUpload
-                ? 'Bulk upload'
+                ? 'Bulk Uploads'
                 : `Project: ${item.projectName}`;
               return (
                 <article
@@ -16192,7 +19357,7 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
               const checked = selectedIds.has(item.id);
               const isDragging = draggedIds.includes(item.id);
               const sourceLabel = item.isBulkUpload
-                ? 'Bulk upload'
+                ? 'Bulk Uploads'
                 : `Project: ${item.projectName}`;
               return (
                 <div
@@ -16458,40 +19623,272 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
         isDeleting={busy}
       />
 
-      {recordInfoOpen && (
-        <div
-          className="dashboard-modal-backdrop"
-          role="presentation"
-          onClick={() => setRecordInfoOpen(null)}
-        >
-          <div
-            className="dashboard-modal dashboard-confirm-modal"
-            role="dialog"
-            aria-modal="true"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 className="dashboard-confirm-title">
-              {recordInfoOpen === 'audio' ? 'Audio recording' : 'Screen recording'}
-            </h3>
-            <p className="dashboard-confirm-body">
-              In-browser {recordInfoOpen === 'audio' ? 'audio' : 'screen'} recording is coming in a later phase.
-              For now, upload existing recordings via Add media &gt; Upload or inside a project.
-            </p>
-            <div className="dashboard-confirm-actions">
-              <button
-                type="button"
-                className="btn-primary btn-sm"
-                onClick={() => setRecordInfoOpen(null)}
-              >
-                OK
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <RecordingModal
+        open={recordingKind !== null}
+        kind={recordingKind ?? 'audio'}
+        onClose={() => setRecordingKind(null)}
+        onRecorded={handleRecordedFile}
+      />
     </div>
   );
 };
+
+
+-- src/dashboard/tutorialsCatalog.ts
+export interface TutorialManifestChapter {
+  title: string;
+  timestampSec: number;
+}
+
+export interface TutorialManifestEntry {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  durationSec: number;
+  videoUrl: string;
+  thumbnailUrl: string;
+  addedAt: string;
+  chapters?: TutorialManifestChapter[];
+}
+
+export interface TutorialManifest {
+  version: number | string;
+  updatedAt: string;
+  tutorials: TutorialManifestEntry[];
+}
+
+const CACHE_KEY = 'vertex.tutorialManifest.v1';
+const CACHE_TTL_MS = 10 * 60 * 1000;
+const MAX_MANIFEST_BYTES = 512 * 1024;
+const FETCH_TIMEOUT_MS = 10_000;
+
+interface CachedManifest {
+  fetchedAt: number;
+  manifestUrl: string;
+  manifest: TutorialManifest;
+}
+
+function getManifestUrl(): string {
+  const configuredBase = import.meta.env.BASE_URL || '/';
+  const base = configuredBase.endsWith('/')
+    ? configuredBase
+    : `${configuredBase}/`;
+
+  return new URL(
+    `${base}tutorials/manifest.json`,
+    document.baseURI
+  ).toString();
+}
+
+export function getBuiltInTutorialManifestUrl(): string {
+  return getManifestUrl();
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    value.trim().length > 0
+  );
+}
+
+function isValidEntry(value: unknown): value is TutorialManifestEntry {
+  if (!value || typeof value !== 'object') return false;
+
+  const entry = value as Record<string, unknown>;
+
+  return (
+    isNonEmptyString(entry.id) &&
+    isNonEmptyString(entry.title) &&
+    isNonEmptyString(entry.description) &&
+    isNonEmptyString(entry.category) &&
+    typeof entry.durationSec === 'number' &&
+    Number.isFinite(entry.durationSec) &&
+    entry.durationSec >= 0 &&
+    isNonEmptyString(entry.videoUrl) &&
+    isNonEmptyString(entry.thumbnailUrl) &&
+    isNonEmptyString(entry.addedAt) &&
+    (
+      entry.chapters === undefined ||
+      (
+        Array.isArray(entry.chapters) &&
+        entry.chapters.every(isValidChapter)
+      )
+    )
+  );
+}
+
+function isValidChapter(value: unknown): value is TutorialManifestChapter {
+  if (!value || typeof value !== 'object') return false;
+
+  const chapter = value as Record<string, unknown>;
+
+  return (
+    isNonEmptyString(chapter.title) &&
+    typeof chapter.timestampSec === 'number' &&
+    Number.isFinite(chapter.timestampSec) &&
+    chapter.timestampSec >= 0
+  );
+}
+
+function isValidManifest(value: unknown): value is TutorialManifest {
+  if (!value || typeof value !== 'object') return false;
+
+  const manifest = value as Record<string, unknown>;
+
+  return (
+    (typeof manifest.version === 'number' ||
+      typeof manifest.version === 'string') &&
+    isNonEmptyString(manifest.updatedAt) &&
+    Array.isArray(manifest.tutorials) &&
+    manifest.tutorials.every(isValidEntry)
+  );
+}
+
+function resolveAssetUrl(
+  manifestUrl: string,
+  rawUrl: string
+): string {
+  const resolved = new URL(rawUrl.trim(), manifestUrl);
+
+  if (
+    resolved.protocol !== 'https:' &&
+    resolved.protocol !== 'http:'
+  ) {
+    throw new Error('Unsupported tutorial asset URL.');
+  }
+
+  return resolved.toString();
+}
+
+function normalizeManifest(
+  manifest: TutorialManifest,
+  manifestUrl: string
+): TutorialManifest {
+  return {
+    version: manifest.version,
+    updatedAt: manifest.updatedAt,
+    tutorials: manifest.tutorials.map((entry) => ({
+      ...entry,
+      videoUrl: resolveAssetUrl(manifestUrl, entry.videoUrl),
+      thumbnailUrl: resolveAssetUrl(manifestUrl, entry.thumbnailUrl),
+    })),
+  };
+}
+
+function readCachedManifest(
+  manifestUrl: string
+): TutorialManifest | null {
+  try {
+    const raw = sessionStorage.getItem(CACHE_KEY);
+    if (!raw) return null;
+
+    const cached = JSON.parse(raw) as CachedManifest;
+
+    if (
+      !cached ||
+      typeof cached.fetchedAt !== 'number' ||
+      cached.manifestUrl !== manifestUrl ||
+      !isValidManifest(cached.manifest)
+    ) {
+      return null;
+    }
+
+    if (Date.now() - cached.fetchedAt > CACHE_TTL_MS) {
+      sessionStorage.removeItem(CACHE_KEY);
+      return null;
+    }
+
+    return cached.manifest;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedManifest(
+  manifestUrl: string,
+  manifest: TutorialManifest
+): void {
+  try {
+    sessionStorage.setItem(
+      CACHE_KEY,
+      JSON.stringify({
+        fetchedAt: Date.now(),
+        manifestUrl,
+        manifest,
+      } satisfies CachedManifest)
+    );
+  } catch {
+    // Ignore unavailable or full session storage.
+  }
+}
+
+export function clearBuiltInTutorialManifestCache(): void {
+  try {
+    sessionStorage.removeItem(CACHE_KEY);
+  } catch {
+    // Ignore unavailable session storage.
+  }
+}
+
+export async function fetchBuiltInTutorialManifest(
+  options?: { forceRefresh?: boolean }
+): Promise<TutorialManifest | null> {
+  const manifestUrl = getManifestUrl();
+
+  if (options?.forceRefresh) {
+    clearBuiltInTutorialManifestCache();
+  } else {
+    const cached = readCachedManifest(manifestUrl);
+    if (cached) return cached;
+  }
+
+  const controller = new AbortController();
+
+  const timeout = window.setTimeout(
+    () => controller.abort(),
+    FETCH_TIMEOUT_MS
+  );
+
+  try {
+    const response = await fetch(manifestUrl, {
+      signal: controller.signal,
+      cache: options?.forceRefresh ? 'no-store' : 'default',
+      headers: {
+        Accept: 'application/json',
+      },
+    });
+
+    if (!response.ok) return null;
+
+    const contentLength = Number(
+      response.headers.get('content-length') ?? '0'
+    );
+
+    if (contentLength > MAX_MANIFEST_BYTES) return null;
+
+    const rawText = await response.text();
+
+    if (rawText.length > MAX_MANIFEST_BYTES) return null;
+
+    const parsed: unknown = JSON.parse(rawText);
+
+    if (!isValidManifest(parsed)) return null;
+
+    const normalized = normalizeManifest(
+      parsed,
+      manifestUrl
+    );
+
+    writeCachedManifest(manifestUrl, normalized);
+
+    return normalized;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timeout);
+  }
+}
 
 
 -- src/dashboard/types.ts
@@ -16539,6 +19936,7 @@ export interface TutorialGuide {
   id: string;
   title: string;
   description: string;
+  category?: string;
   durationLabel: string;
   durationSec?: number;
   addedAt?: string;
@@ -16602,6 +20000,8 @@ export interface ExportItem {
   createdAt: number;
   sizeBytes?: number;
   durationSec?: number;
+  resolution?: string;
+  fps?: number;
   status: 'completed' | 'processing' | 'failed';
   coverUrl?: string;
   downloadUrl?: string;
@@ -16649,7 +20049,7 @@ export interface DashboardShellProps {
   onImportProjectFile: (file: File) => Promise<void>;
 
   // Optional extensions (backwards compatible with existing App wiring)
-  onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind) => void;
+  onCreateProjectWithPreset?: (name: string, preset: ProjectPresetKind, files?: File[]) => void | Promise<void>;
   onRemoveUploads?: (items: UploadItem[]) => void | Promise<void>;
   onUploadMediaFiles?: (files: File[]) => void | Promise<void>;
   onRenameUpload?: (item: UploadItem, newName: string) => void | Promise<void>;
@@ -17339,17 +20739,12 @@ function captureVideoFrameDataUrl(objectUrl: string, seekSec: number): Promise<s
         }
 
         const finalize = () => finishResolve(canvas.toDataURL('image/jpeg', 0.82));
-        const rvfc = (video as HTMLVideoElement & {
-          requestVideoFrameCallback?: (cb: () => void) => number;
-        }).requestVideoFrameCallback;
-        if (typeof rvfc === 'function') {
-          rvfc.call(video, () => {
-            ctx.drawImage(video, dx, dy, drawW, drawH);
-            finalize();
-          });
-        } else {
-          requestAnimationFrame(finalize);
-        }
+        // The frame has already been decoded and drawn into the canvas.
+        // Do not wait for requestVideoFrameCallback here: a paused video
+        // may not produce another presented frame until playback begins.
+        requestAnimationFrame(() => {
+          finalize();
+        });
       } catch (err) {
         finishReject(err);
       }
@@ -18150,7 +21545,11 @@ export function computeEffectiveClipOpacity(
 
 -- src/export/exporter.ts
 import type { VideoProject } from '../types/project';
-import { loadMediaFile } from '../storage/opfs';
+import {
+    deleteMediaFile,
+    loadMediaFile,
+    saveMediaFile,
+} from '../storage/opfs';
 import {
     DEFAULT_TEXT_OVERLAY_STYLE,
     drawTextOverlayOnCanvas,
@@ -18160,6 +21559,8 @@ import {
     DEFAULT_TRANSITION_CONFIG,
 } from '../effects/transitions';
 import {
+    EXPORTS_OPFS_PROJECT_ID,
+    loadExportHistory,
     recordExportEntry,
 } from './exportHistory';
 import { getClipStageRect } from '../timeline/timelineUtils';
@@ -18349,8 +21750,63 @@ export async function renderAndDownloadProject(
     const frameDurationSec = 1 / fps;
     const totalFrames = Math.ceil(totalDurationSec * fps);
 
+    let coverUrl: string | undefined;
+
+    // if (frame === 0) {
+    //     try {
+    //         const thumbnailCanvas = document.createElement('canvas');
+    //         thumbnailCanvas.width = 320;
+    //         thumbnailCanvas.height = 180;
+
+    //         const thumbnailContext = thumbnailCanvas.getContext('2d');
+
+    //         if (thumbnailContext) {
+    //             thumbnailContext.drawImage(
+    //                 canvas,
+    //                 0,
+    //                 0,
+    //                 thumbnailCanvas.width,
+    //                 thumbnailCanvas.height
+    //             );
+
+    //             coverUrl = thumbnailCanvas.toDataURL(
+    //                 'image/jpeg',
+    //                 0.68
+    //             );
+    //         }
+    //     } catch {
+    //         // Thumbnail is optional; the rendered video remains valid.
+    //     }
+    // }
+
     try {
         for (let frame = 0; frame <= totalFrames; frame++) {
+            if (frame === 0) {
+                try {
+                    const thumbnailCanvas = document.createElement('canvas');
+                    thumbnailCanvas.width = 320;
+                    thumbnailCanvas.height = 180;
+
+                    const thumbnailContext = thumbnailCanvas.getContext('2d');
+
+                    if (thumbnailContext) {
+                        thumbnailContext.drawImage(
+                            canvas,
+                            0,
+                            0,
+                            thumbnailCanvas.width,
+                            thumbnailCanvas.height
+                        );
+
+                        coverUrl = thumbnailCanvas.toDataURL(
+                            'image/jpeg',
+                            0.68
+                        );
+                    }
+                } catch {
+                    // Thumbnail is optional; the rendered video remains valid.
+                }
+            }
             if (signal?.aborted) {
                 throw new DOMException('Export cancelled by user.', 'AbortError');
             }
@@ -18493,21 +21949,69 @@ export async function renderAndDownloadProject(
         recorder.stop();
         const finalBlob = await recordingDone;
 
-        const safeName = project.name.replace(/[^a-z0-9-_]+/gi, '_') || 'vertex_export';
-        const downloadUrl = URL.createObjectURL(finalBlob);
-        const link = document.createElement('a');
-        link.href = downloadUrl;
-        link.download = `${safeName}_${width}x${height}_${fps}fps.${chosen.extension}`;
-        link.click();
-        recordExportEntry({
+        const safeName =
+            project.name.replace(/[^a-z0-9-_]+/gi, '_') ||
+            'vertex_export';
+
+        const exportId = crypto.randomUUID();
+
+        const fileName =
+            `${safeName}_${width}x${height}_${fps}fps.${chosen.extension}`;
+
+        // Save the actual rendered video in OPFS.
+        await saveMediaFile(
+            EXPORTS_OPFS_PROJECT_ID,
+            exportId,
+            finalBlob
+        );
+
+        // Keep the export history bounded and remove files evicted
+        // from the 25-entry history.
+        const previousHistory = loadExportHistory();
+
+        const updatedHistory = recordExportEntry({
+            id: exportId,
             projectId: project.id,
             projectName: project.name,
-            fileName: `${safeName}_${width}x${height}_${fps}fps.${chosen.extension}`,
+            fileName,
             resolution: `${width}x${height}`,
             fps,
             upscalePreset: project.exportPreferences.upscalePreset,
+            sizeBytes: finalBlob.size,
+            durationSec: totalDurationSec,
+            mimeType: finalBlob.type || chosen.mimeType,
+            coverUrl,
         });
-        setTimeout(() => URL.revokeObjectURL(downloadUrl), 2000);
+
+        const retainedIds = new Set(
+            updatedHistory.map((entry) => entry.id)
+        );
+
+        for (const previous of previousHistory) {
+            if (!retainedIds.has(previous.id)) {
+                await deleteMediaFile(
+                    EXPORTS_OPFS_PROJECT_ID,
+                    previous.id
+                );
+            }
+        }
+
+        // Download the same persisted Blob to the user's device.
+        const downloadUrl = URL.createObjectURL(finalBlob);
+
+        try {
+            const link = document.createElement('a');
+            link.href = downloadUrl;
+            link.download = fileName;
+            document.body.appendChild(link);
+            link.click();
+            link.remove();
+        } finally {
+            window.setTimeout(
+                () => URL.revokeObjectURL(downloadUrl),
+                10_000
+            );
+        }
 
         onProgress({ phase: 'done', percent: 100, message: 'Export complete!' });
     } finally {
@@ -18535,61 +22039,104 @@ export interface ExportHistoryEntry {
   fps: number;
   upscalePreset: string;
   exportedAt: number;
+
+  // Metadata for the persisted rendered output.
+  sizeBytes?: number;
+  durationSec?: number;
+  mimeType?: string;
+  coverUrl?: string;
 }
 
+export const EXPORTS_OPFS_PROJECT_ID = '__vertex_exports__';
+
 const STORAGE_KEY = 'vertex_export_history_v1';
+const MAX_EXPORT_HISTORY = 25;
 
 export function loadExportHistory(): ExportHistoryEntry[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+
+    const parsed: unknown = JSON.parse(raw);
+
+    if (!Array.isArray(parsed)) return [];
+
+    return parsed.filter(
+      (entry): entry is ExportHistoryEntry =>
+        Boolean(entry) &&
+        typeof entry === 'object' &&
+        typeof (entry as ExportHistoryEntry).id === 'string' &&
+        typeof (entry as ExportHistoryEntry).fileName === 'string'
+    );
   } catch {
     return [];
   }
 }
 
 export function recordExportEntry(
-  entry: Omit<ExportHistoryEntry, 'id' | 'exportedAt'>
+  entry: Omit<ExportHistoryEntry, 'exportedAt'>
 ): ExportHistoryEntry[] {
   const nextEntry: ExportHistoryEntry = {
     ...entry,
-    id: crypto.randomUUID(),
     exportedAt: Date.now(),
   };
-  const updated = [nextEntry, ...loadExportHistory()].slice(0, 25);
+
+  const previous = loadExportHistory();
+
+  const updated = [
+    nextEntry,
+    ...previous.filter((item) => item.id !== nextEntry.id),
+  ].slice(0, MAX_EXPORT_HISTORY);
+
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   } catch {
-    // Ignore storage quota errors
+    // Metadata storage failure must not crash the editor.
   }
+
   return updated;
 }
 
-export function removeExportHistoryEntries(ids: string[]): ExportHistoryEntry[] {
+export function removeExportHistoryEntries(
+  ids: string[]
+): ExportHistoryEntry[] {
   if (ids.length === 0) return loadExportHistory();
+
   const removeSet = new Set(ids);
-  const remaining = loadExportHistory().filter((entry) => !removeSet.has(entry.id));
+
+  const remaining = loadExportHistory().filter(
+    (entry) => !removeSet.has(entry.id)
+  );
+
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(remaining));
   } catch {
-    // Ignore storage errors
+    // Ignore storage errors.
   }
+
   return remaining;
 }
 
-export function renameExportHistoryEntry(id: string, fileName: string): ExportHistoryEntry[] {
+export function renameExportHistoryEntry(
+  id: string,
+  fileName: string
+): ExportHistoryEntry[] {
   const trimmed = fileName.trim();
+
   if (!trimmed) return loadExportHistory();
+
   const updated = loadExportHistory().map((entry) =>
-    entry.id === id ? { ...entry, fileName: trimmed } : entry
+    entry.id === id
+      ? { ...entry, fileName: trimmed }
+      : entry
   );
+
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
   } catch {
-    // Ignore storage errors
+    // Ignore storage errors.
   }
+
   return updated;
 }
 
@@ -18597,7 +22144,7 @@ export function clearExportHistory(): void {
   try {
     localStorage.removeItem(STORAGE_KEY);
   } catch {
-    // Ignore storage errors
+    // Ignore storage errors.
   }
 }
 

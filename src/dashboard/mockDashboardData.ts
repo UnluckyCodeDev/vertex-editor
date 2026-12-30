@@ -1,5 +1,4 @@
 import type {
-  ExportItem,
   HelpSection,
   KeybindHelpItem,
   NotificationItem,
@@ -189,19 +188,6 @@ export const HELP_SECTIONS: HelpSection[] = [
       { keys: 'Download Raw (.vproj)', action: 'Export current project bundle from editor' },
       { keys: 'Drag bin tile to timeline', action: 'Drop asset at hovered track and snapped time' },
     ],
-  },
-];
-
-export const MOCK_EXPORTS: ExportItem[] = [
-  {
-    id: 'exp-1',
-    projectId: 'mock-project-1',
-    projectName: 'Sample Project',
-    fileName: 'sample-project-export.mp4',
-    createdAt: Date.now() - 2 * 24 * 60 * 60 * 1000,
-    durationSec: 30,
-    sizeBytes: 12_400_000,
-    status: 'completed',
   },
 ];
 

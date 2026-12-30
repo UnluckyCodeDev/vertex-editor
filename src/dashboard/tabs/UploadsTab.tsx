@@ -983,7 +983,9 @@ export const UploadsTab: React.FC<UploadsTabProps> = ({
 
         {pagedEntries.length === 0 ? (
           <div className="dashboard-empty">
-            No media items or folders match the current search or filter.
+            {activeUploads.length === 0 && !query.trim() && filter === 'all'
+              ? 'No media items found. Add media inside a project or use Add media to bulk-upload.'
+              : 'No media items or folders match the current search or filter.'}
           </div>
         ) : pagedUploads.length === 0 ? null : viewMode === 'grid' ? (
           <div className="dashboard-uploads-grid">

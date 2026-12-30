@@ -3,7 +3,6 @@ import type { ExportItem, ProjectFolder } from '../types';
 import {
   EXPORTS_STORAGE_KEY,
   EXPORT_NAME_OVERRIDES_STORAGE_KEY,
-  MOCK_EXPORTS,
 } from '../mockDashboardData';
 import {
   loadExportHistory,
@@ -244,7 +243,7 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
             return true;
           });
         }
-        return MOCK_EXPORTS;
+        return [];
       })();
 
     return base.map((exp) => {
@@ -846,7 +845,9 @@ export const ExportsTab: React.FC<ExportsTabProps> = ({
 
         {pagedEntries.length === 0 ? (
           <div className="dashboard-empty">
-            No exports match the current search, filter, or folder.
+            {activeExports.length === 0 && !query.trim() && statusFilter === 'all'
+              ? 'No exports yet. Open a project in the editor and use the Export button.'
+              : 'No exports match the current search, filter, or folder.'}
           </div>
         ) : pagedExports.length === 0 ? null : viewMode === 'grid' ? (
           <div className="dashboard-uploads-grid">

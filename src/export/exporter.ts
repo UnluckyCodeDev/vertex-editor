@@ -163,10 +163,32 @@ export async function renderAndDownloadProject(
         gainMap.set(assetId, gain);
     }
 
-    const videoStream = canvas.captureStream(fps);
+    const manualStream = canvas.captureStream(0);
+
+    const manualVideoTrack = manualStream.getVideoTracks()[0] as
+        CanvasCaptureMediaStreamTrack | undefined;
+
+    const supportsManualFrameCapture =
+        typeof manualVideoTrack?.requestFrame === 'function';
+
+    let videoStream: MediaStream;
+
+    if (supportsManualFrameCapture) {
+        videoStream = manualStream;
+    } else {
+        // Browser compatibility fallback.
+        manualStream.getTracks().forEach((track) => track.stop());
+        videoStream = canvas.captureStream(fps);
+    }
+
+    const videoTrack = videoStream.getVideoTracks()[0] as
+        CanvasCaptureMediaStreamTrack | undefined;
+
     const combinedTracks = [
         ...videoStream.getVideoTracks(),
-        ...audioDest.stream.getAudioTracks(),
+        ...(audioMap.size > 0
+            ? audioDest.stream.getAudioTracks()
+            : []),
     ];
     const combinedStream = new MediaStream(combinedTracks);
 
@@ -234,7 +256,7 @@ export async function renderAndDownloadProject(
     // }
 
     try {
-        for (let frame = 0; frame <= totalFrames; frame++) {
+        for (let frame = 0; frame < totalFrames; frame++) {
             if (frame === 0) {
                 try {
                     const thumbnailCanvas = document.createElement('canvas');
@@ -265,7 +287,12 @@ export async function renderAndDownloadProject(
                 throw new DOMException('Export cancelled by user.', 'AbortError');
             }
 
-            const currentSec = Math.min(totalDurationSec, frame * frameDurationSec);
+            const frameStartedAt = performance.now();
+
+            const currentSec = Math.min(
+                totalDurationSec,
+                frame * frameDurationSec
+            );
 
             // Clear canvas
             ctx.fillStyle = '#090c10';
@@ -395,12 +422,39 @@ export async function renderAndDownloadProject(
                 message: `Rendering frame ${frame} / ${totalFrames} (${width}×${height})...`,
             });
 
-            // Small yield so UI stays responsive and MediaRecorder captures frames
-            await new Promise((r) => setTimeout(r, 0));
+            // Explicitly submit the completed frame to the recorder.
+            if (supportsManualFrameCapture) {
+                videoTrack?.requestFrame();
+            }
+
+            // Pace capture near the requested FPS. If rendering itself
+            // takes longer, do not introduce an additional delay.
+            const elapsedMs = performance.now() - frameStartedAt;
+            const remainingMs = Math.max(
+                0,
+                frameDurationSec * 1000 - elapsedMs
+            );
+
+            await new Promise<void>((resolve) => {
+                window.setTimeout(resolve, remainingMs);
+            });
         }
 
-        onProgress({ phase: 'finalizing', percent: 97, message: 'Finalizing video file...' });
+        onProgress({
+            phase: 'finalizing',
+            percent: 97,
+            message: 'Finalizing video file...',
+        });
+
+        // Give the recorder time to encode the final submitted frame.
+        await new Promise<void>((resolve) => {
+            window.setTimeout(resolve, 150);
+        });
+
         recorder.stop();
+
+        // recordingDone resolves on the recorder stop event, after its
+        // final dataavailable event has delivered the last chunk.
         const finalBlob = await recordingDone;
 
         const safeName =

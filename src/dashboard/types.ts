@@ -42,6 +42,7 @@ export interface TutorialGuide {
   id: string;
   title: string;
   description: string;
+  category?: string;
   durationLabel: string;
   durationSec?: number;
   addedAt?: string;

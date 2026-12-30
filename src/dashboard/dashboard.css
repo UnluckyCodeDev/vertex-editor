@@ -3039,3 +3039,181 @@
   color: var(--text-secondary);
   font-size: 0.8rem;
 }
+
+/* Local Tutorials Catalog */
+
+.dashboard-tutorials-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  flex: 0 0 auto;
+}
+
+.dashboard-tutorials-refresh-btn {
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dashboard-tutorials-refresh-btn svg {
+  flex: 0 0 auto;
+}
+
+.dashboard-tutorials-refresh-btn svg.is-spinning {
+  animation: dashboard-tutorial-refresh 0.8s linear infinite;
+}
+
+.dashboard-tutorials-notice {
+  margin: -10px 0 0;
+  color: var(--text-secondary);
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.dashboard-tutorials-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 160px;
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.dashboard-tutorials-spinner {
+  width: 17px;
+  height: 17px;
+  flex: 0 0 auto;
+  border: 2px solid var(--border-subtle);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: dashboard-tutorial-refresh 0.8s linear infinite;
+}
+
+.dashboard-tutorial-fallback-image {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.42;
+}
+
+.dashboard-tutorial-fallback-image + .dashboard-tutorial-play-btn {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes dashboard-tutorial-refresh {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* Tutorial playback overlay */
+
+.dashboard-tutorial-player {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: #05080c;
+}
+
+.dashboard-tutorial-player video {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.dashboard-tutorial-player-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  background: linear-gradient(
+    180deg,
+    transparent 55%,
+    rgba(4, 9, 16, 0.22)
+  );
+}
+
+.dashboard-tutorial-player-overlay .dashboard-tutorial-play-btn {
+  pointer-events: auto;
+  width: 66px;
+  height: 66px;
+  border: 2px solid var(--accent);
+  color: var(--accent);
+  background: rgba(5, 13, 22, 0.82);
+  cursor: pointer;
+  backdrop-filter: blur(6px);
+}
+
+.dashboard-tutorial-player-overlay .dashboard-tutorial-play-btn:hover {
+  transform: scale(1.09);
+  background: var(--accent-soft);
+  box-shadow: 0 0 24px rgba(24, 165, 189, 0.28);
+}
+
+.dashboard-tutorial-player-overlay .dashboard-tutorial-duration {
+  pointer-events: none;
+}
+
+/* Tutorial chapter controls */
+
+.dashboard-tutorial-chapters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.dashboard-tutorial-chapter-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 30px;
+  padding: 5px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition:
+    background 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.dashboard-tutorial-chapter-btn:hover {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+
+.dashboard-tutorial-chapter-btn.is-active {
+  color: var(--text-primary);
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(24, 165, 189, 0.12);
+}
+
+.dashboard-tutorial-chapter-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}

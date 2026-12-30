@@ -610,6 +610,12 @@ export function App() {
         // ignore
       }
       await refreshProjects();
+      sendNotification({
+        title: 'Media renamed',
+        message: `Renamed to ${trimmed}`,
+        kind: 'info',
+        source: 'uploads',
+      });
     } finally {
       setBlockingLabel(null);
     }
@@ -735,9 +741,11 @@ export function App() {
         source: 'exports',
       });
     } finally {
-      if (objectUrl) {
+      const urlToRevoke = objectUrl;
+
+      if (urlToRevoke) {
         window.setTimeout(
-          () => URL.revokeObjectURL(objectUrl),
+          () => URL.revokeObjectURL(urlToRevoke),
           30_000
         );
       }

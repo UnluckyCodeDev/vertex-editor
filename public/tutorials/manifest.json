@@ -1,0 +1,118 @@
+{
+    "version": 1,
+    "updatedAt": "2026-12-30",
+    "tutorials": [
+        {
+            "id": "tut-computer-tech-breadboard",
+            "title": "Computer Tech: Breadboard Assignment",
+            "description": "A walkthrough video for the Computer Tech Breadboard Assignment.",
+            "category": "Assignments",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Computer Tech Breadboard Assignment.mp4",
+            "thumbnailUrl": "Computer Tech Breadboard Assignment.png",
+            "addedAt": "2026-12-30"
+        },
+        {
+            "id": "tut-screen-recording-2025-12-03",
+            "title": "Screen Recording 2025-12-03",
+            "description": "Screen recording captured on December 3, 2025.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2025-12-03 161601.mp4",
+            "thumbnailUrl": "Screen Recording 2025-12-03 161601.png",
+            "addedAt": "2025-12-03"
+        },
+        {
+            "id": "tut-screen-recording-2025-12-27",
+            "title": "Screen Recording 2025-12-27",
+            "description": "Screen recording captured on December 27, 2025.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2025-12-27 004732.mp4",
+            "thumbnailUrl": "Screen Recording 2025-12-27 004732.png",
+            "addedAt": "2025-12-27"
+        },
+        {
+            "id": "tut-screen-recording-2026-01-28",
+            "title": "Screen Recording 2026-01-28",
+            "description": "Screen recording captured on January 28, 2026.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2026-01-28 105351.mp4",
+            "thumbnailUrl": "Screen Recording 2026-01-28 105351.png",
+            "addedAt": "2026-01-28"
+        },
+        {
+            "id": "tut-screen-recording-2026-11-04",
+            "title": "Screen Recording 2026-11-04",
+            "description": "Screen recording captured on November 4, 2026.",
+            "category": "Screen Recordings",
+            "durationSec": 0,
+            "chapters": [
+                {
+                    "title": "Chapter 1",
+                    "timestampSec": 1
+                },
+                {
+                    "title": "Chapter 2",
+                    "timestampSec": 2
+                },
+                {
+                    "title": "Chapter 3",
+                    "timestampSec": 3
+                }
+            ],
+            "videoUrl": "Screen Recording 2026-11-04 185802.mp4",
+            "thumbnailUrl": "Screen Recording 2026-11-04 185802.png",
+            "addedAt": "2026-11-04"
+        }
+    ]
+}

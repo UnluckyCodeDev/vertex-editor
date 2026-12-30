@@ -563,6 +563,10 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     const videoElsRef = useRef<Record<string, HTMLVideoElement>>({});
     const audioElsRef = useRef<Record<string, HTMLAudioElement>>({});
     const imgElsRef = useRef<Record<string, HTMLImageElement>>({});
+
+    const videoPreloadRequestedRef = useRef<Set<string>>(new Set());
+    const audioPreloadRequestedRef = useRef<Set<string>>(new Set());
+
     const canvasRef = useRef<HTMLCanvasElement | null>(null);
     const stageBoxRef = useRef<HTMLDivElement | null>(null);
     const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1203,28 +1207,116 @@ export const EditorShell: React.FC<EditorShellProps> = ({
     // ============================================================
     useEffect(() => {
         if (!isPlaying) return;
+
         let lastTime = performance.now();
         let rafId = 0;
         let uiAccum = 0;
 
         const tick = (now: number) => {
-            const dt = (now - lastTime) / 1000;
+            const dt = Math.max(0, (now - lastTime) / 1000);
             lastTime = now;
-            const next = Math.min(totalDuration, playheadRef.current + dt);
+
+            const currentTime = playheadRef.current;
+            const currentProject = projectRef.current;
+            const currentClips = liveClipsRef.current;
+
+            const trackMap = new Map(
+                currentProject.tracks.map((track) => [track.id, track])
+            );
+
+            const assetMap = new Map(
+                currentProject.assets.map((asset) => [asset.id, asset])
+            );
+
+            const activeClips = currentClips
+                .filter((clip) => {
+                    const track = trackMap.get(clip.trackId);
+
+                    return (
+                        !track?.muted &&
+                        currentTime >= clip.startSec &&
+                        currentTime < clip.startSec + clip.durationSec
+                    );
+                })
+                .sort((a, b) => a.startSec - b.startSec);
+
+            // Prefer active video as the playback clock so the visible
+            // footage determines the timeline position.
+            const masterClip =
+                activeClips.find((clip) => {
+                    const asset = assetMap.get(clip.assetId);
+                    return asset?.type === 'video';
+                }) ??
+                activeClips.find((clip) => {
+                    const asset = assetMap.get(clip.assetId);
+                    return asset?.type === 'audio';
+                });
+
+            let next = Math.min(
+                totalDuration,
+                currentTime + dt
+            );
+
+            if (masterClip) {
+                const asset = assetMap.get(masterClip.assetId);
+
+                const mediaElement =
+                    asset?.type === 'video'
+                        ? videoElsRef.current[masterClip.assetId]
+                        : asset?.type === 'audio'
+                            ? audioElsRef.current[masterClip.assetId]
+                            : null;
+
+                if (
+                    mediaElement &&
+                    !mediaElement.paused &&
+                    !mediaElement.ended &&
+                    mediaElement.readyState >= 2
+                ) {
+                    const mediaTimelineTime =
+                        masterClip.startSec +
+                        (mediaElement.currentTime - masterClip.inPointSec);
+
+                    const clipEnd =
+                        masterClip.startSec + masterClip.durationSec;
+
+                    if (
+                        Number.isFinite(mediaTimelineTime) &&
+                        mediaElement.currentTime <
+                            (mediaElement.duration || Infinity) &&
+                        mediaTimelineTime < clipEnd
+                    ) {
+                        next = Math.max(
+                            currentTime,
+                            Math.min(
+                                totalDuration,
+                                clipEnd,
+                                mediaTimelineTime
+                            )
+                        );
+                    }
+                }
+            }
+
             playheadRef.current = next;
 
             if (playheadLineRef.current) {
-                playheadLineRef.current.style.left = `${secToPx(next, pixelsPerSecRef.current)}px`;
+                playheadLineRef.current.style.left =
+                    `${secToPx(next, pixelsPerSecRef.current)}px`;
             }
 
             drawCanvasAtTimeRef.current?.(next, true);
 
             uiAccum += dt;
+
             if (uiAccum >= 0.12 || next >= totalDuration) {
                 uiAccum = 0;
+
                 setPlayheadSec(Number(next.toFixed(3)));
+
                 if (timecodeRef.current) {
-                    timecodeRef.current.textContent = `${formatTime(next)} / ${formatTime(totalDuration)}`;
+                    timecodeRef.current.textContent =
+                        `${formatTime(next)} / ${formatTime(totalDuration)}`;
                 }
             }
 
@@ -1232,10 +1324,12 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 setIsPlaying(false);
                 return;
             }
+
             rafId = requestAnimationFrame(tick);
         };
 
         rafId = requestAnimationFrame(tick);
+
         return () => cancelAnimationFrame(rafId);
     }, [isPlaying, totalDuration]);
 
@@ -1322,11 +1416,48 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                 }
             }
 
+            const nearbyAudioAssetIds = new Set<string>();
+
+            for (const clip of liveClips) {
+                const track = trackMap.get(clip.trackId);
+                const asset = assetMap.get(clip.assetId);
+
+                if (!track || track.muted || asset?.type !== 'audio') {
+                    continue;
+                }
+
+                const clipEnd = clip.startSec + clip.durationSec;
+
+                if (
+                    clip.startSec <= timeSec + 10 &&
+                    clipEnd >= timeSec - 10
+                ) {
+                    nearbyAudioAssetIds.add(asset.id);
+                }
+            }
+
             for (const asset of project.assets) {
                 if (asset.type === 'video') {
                     const vid = videoElsRef.current[asset.id];
                     if (!vid) continue;
                     const clip = activeClipByAsset.get(asset.id);
+
+                    const preloadKey = `${project.id}:${asset.id}`;
+
+                    if (clip) {
+                        vid.preload = 'auto';
+
+                        if (
+                            vid.readyState < 2 &&
+                            !videoPreloadRequestedRef.current.has(preloadKey)
+                        ) {
+                            videoPreloadRequestedRef.current.add(preloadKey);
+                            vid.load();
+                        }
+                    } else {
+                        vid.preload = 'metadata';
+                    }
+
                     if (playing) {
                         if (clip) {
                             const localTime = clip.inPointSec + (timeSec - clip.startSec);
@@ -1354,6 +1485,22 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                     const aud = audioElsRef.current[asset.id];
                     if (!aud) continue;
                     const clip = activeClipByAsset.get(asset.id);
+
+                    const preloadKey = `${project.id}:${asset.id}`;
+                    const shouldPreload =
+                        nearbyAudioAssetIds.has(asset.id);
+
+                    aud.preload = shouldPreload ? 'auto' : 'metadata';
+
+                    if (
+                        shouldPreload &&
+                        aud.readyState < 2 &&
+                        !audioPreloadRequestedRef.current.has(preloadKey)
+                    ) {
+                        audioPreloadRequestedRef.current.add(preloadKey);
+                        aud.load();
+                    }
+
                     if (playing) {
                         if (clip) {
                             const localTime = clip.inPointSec + (timeSec - clip.startSec);
@@ -1493,6 +1640,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
         },
         [
             liveClips,
+            project.id,
             project.tracks,
             project.assets,
             previewAssetId,
@@ -1927,7 +2075,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                                 src={url}
                                 muted
                                 playsInline
-                                preload="auto"
+                                preload="metadata"
                                 ref={(el) => {
                                     if (el) videoElsRef.current[asset.id] = el;
                                 }}
@@ -1939,7 +2087,7 @@ export const EditorShell: React.FC<EditorShellProps> = ({
                             <audio
                                 key={asset.id}
                                 src={url}
-                                preload="auto"
+                                preload="metadata"
                                 ref={(el) => {
                                     if (el) audioElsRef.current[asset.id] = el;
                                 }}
